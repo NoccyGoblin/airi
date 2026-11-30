@@ -94,6 +94,8 @@ export default defineConfig({
         entry: {
           index: resolve(import.meta.dirname, 'src/main/index.ts'),
           terminal: resolve(import.meta.dirname, 'src/main/terminal.ts'),
+          // FAIRY: Whisper runs in its own utility process. See src/main/services/fairy/local-voice/hearing.ts.
+          hearing: resolve(import.meta.dirname, 'src/main/services/fairy/local-voice/hearing-process.ts'),
         },
       },
     },

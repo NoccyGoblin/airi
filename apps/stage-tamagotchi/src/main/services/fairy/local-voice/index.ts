@@ -10,6 +10,7 @@ import { eventHandler, H3 } from 'h3'
 
 import { createH3Server } from '../../airi/http-server/server'
 import { FAIRY_DATA_DIR } from '../memory-files'
+import { HearingProcess } from './hearing'
 import { ORPHEUS_SAMPLE_RATE, ORPHEUS_VOICES, speakWithOrpheus, toWav, warmUpOrpheus } from './orpheus'
 import { readWavMono } from './wav'
 
@@ -17,7 +18,7 @@ import { readWavMono } from './wav'
  * FAIRY: a local voice server for the character, in the main process.
  *
  * It speaks with Orpheus (./orpheus.ts) or Kokoro and listens with Whisper. Kokoro and Whisper run on the CPU through
- * onnxruntime-node, so they use every core.
+ * onnxruntime-node, so they use every core. Whisper runs in its own process (./hearing.ts).
  * In the renderer, Kokoro runs as single-threaded WASM, about 20 times slower, and WebGPU on some AMD cards gives
  * broken audio. The models download once into `fairy-data/models` and then run offline.
  *
@@ -33,11 +34,12 @@ const WHISPER_MODELS: Record<string, { id: string, dtype: 'fp32' | 'q8' }> = {
 }
 const DEFAULT_WHISPER = 'whisper-small.en'
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024
+/** Whisper takes about a gigabyte of memory. After this long without listening, its process ends until the next use. */
+const WHISPER_IDLE_MS = 10 * 60_000
 
 const log = useLogg('fairy-local-voice').useGlobalConfig()
 
 type Transformers = typeof import('@huggingface/transformers')
-type Transcriber = (audio: Float32Array) => Promise<{ text: string } | { text: string }[]>
 
 let transformers: Promise<Transformers> | undefined
 function loadTransformers() {
@@ -64,29 +66,15 @@ function loadKokoro() {
   return kokoro
 }
 
-const whisper = new Map<string, Promise<Transcriber>>()
-function loadWhisper(name: string) {
-  const model = WHISPER_MODELS[name] ?? WHISPER_MODELS[DEFAULT_WHISPER]
-  let loaded = whisper.get(model.id)
-  if (!loaded) {
-    loaded = (async () => {
-      const { pipeline } = await loadTransformers()
-      const started = Date.now()
-      const asr = await pipeline('automatic-speech-recognition', model.id, { device: 'cpu', dtype: model.dtype })
-      log.log(`Whisper ${model.id} ready in ${Date.now() - started} ms`)
-      return asr as unknown as Transcriber
-    })().catch((error) => {
-      whisper.delete(model.id)
-      throw error
-    })
-    whisper.set(model.id, loaded)
-  }
-  return loaded
-}
-
 // One generation at a time keeps the CPU free for the game and keeps the sentence order.
 const speaking = new Mutex()
 const listening = new Mutex()
+
+const hearing = new HearingProcess({ modelsDir: join(FAIRY_DATA_DIR, 'models'), idleMs: WHISPER_IDLE_MS })
+
+function whisperModel(name: string) {
+  return WHISPER_MODELS[name] ?? WHISPER_MODELS[DEFAULT_WHISPER]
+}
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -166,9 +154,7 @@ export function startLocalVoiceServer() {
         const samples = readWavMono(bytes, 16_000)
         const level = Math.sqrt(samples.reduce((sum, sample) => sum + sample * sample, 0) / Math.max(1, samples.length))
         const model = String(form.get('model') ?? DEFAULT_WHISPER)
-        const asr = await loadWhisper(model)
-        const result = await listening.runExclusive(() => asr(samples))
-        const text = (Array.isArray(result) ? result.map(part => part.text).join(' ') : result.text).trim()
+        const text = await listening.runExclusive(() => hearing.transcribe(whisperModel(model), samples))
         log.log(`heard ${(samples.length / 16_000).toFixed(1)} s at level ${level.toFixed(4)} from ${bytes.length} bytes: "${text}"`)
         return json({ text })
       }
@@ -183,7 +169,7 @@ export function startLocalVoiceServer() {
 
     // Warm up, so the first reply does not wait for the models.
     void warmUpOrpheus().then(() => log.log('Orpheus ready')).catch(error => log.warn(`Orpheus warm-up failed: ${errorMessageFrom(error)}`))
-    void loadWhisper(DEFAULT_WHISPER).then(asr => asr(new Float32Array(16_000))).catch(error => log.warn(`Whisper warm-up failed: ${errorMessageFrom(error)}`))
+    void hearing.transcribe(whisperModel(DEFAULT_WHISPER), new Float32Array(16_000)).catch(error => log.warn(`Whisper warm-up failed: ${errorMessageFrom(error)}`))
   })().catch((error) => {
     started = undefined
     log.withError(error).warn('local voice server did not start')
