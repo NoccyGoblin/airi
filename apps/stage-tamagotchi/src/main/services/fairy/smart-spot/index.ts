@@ -22,6 +22,7 @@ import { bubbleSay } from '../activity-bubble'
 import { windowsKeptOutOfCaptures } from '../look-at-screen'
 import { FAIRY_DATA_DIR } from '../memory-files'
 import { registerMode } from '../modes'
+import { setMouseThroughGameMode } from '../mouse-through'
 import { PowerShellHost } from '../pc-actions/powershell-host'
 import { isWanderPausedBesides, setWanderPaused } from '../wander'
 import { bestSpot, menuGrid, spotCost } from './layout'
@@ -176,6 +177,7 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
     setWanderPaused('smart-spot', true)
     // Game mode: she draws fewer frames while a full-screen app is in front, so the game keeps its speed.
     params.context.emit(electronGameFocus, { active: true })
+    setMouseThroughGameMode(true)
     if (!settings.enabled) {
       log.log(`${app} fills the screen: game mode, she stays where she is`)
       return
@@ -199,6 +201,7 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
     session = undefined
     setWanderPaused('smart-spot', false)
     params.context.emit(electronGameFocus, { active: false })
+    setMouseThroughGameMode(false)
     if (ended?.moved && !window.isDestroyed()) {
       log.log(`${ended.app} is gone: going back`)
       await glide(ended.before)

@@ -24,6 +24,7 @@ import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '.
 import { createConfig } from '../../libs/electron/persistence'
 import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager'
+import { setMouseThrough } from '../../services/fairy/mouse-through'
 import { showWindowOnAllWorkspaces } from '../shared/app-icon'
 import { mapForBreakpoints, resolutionBreakpoints, widthFrom } from '../shared/display'
 import { protectPrivilegedWindowNavigation, setupBaseWindowElectronInvokes, setWindowAlwaysOnTop, transparentWindowConfig } from '../shared/window'
@@ -285,10 +286,7 @@ export function setupCaptionWindowManager(params: {
 
   function applyIgnoreMouseEvents(win: BrowserWindow, ignore: boolean) {
     try {
-      if (ignore)
-        win.setIgnoreMouseEvents(true, { forward: true })
-      else
-        win.setIgnoreMouseEvents(false)
+      setMouseThrough(win, ignore, ignore ? { forward: true } : undefined)
     }
     catch {
       // ignore failures during early window lifecycle

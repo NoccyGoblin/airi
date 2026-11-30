@@ -10,6 +10,7 @@ import icon from '../../../../resources/icon.png?asset'
 
 import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '../../libs/electron/location'
 import { createReusableWindow } from '../../libs/electron/window-manager/reusable'
+import { setMouseThrough } from '../../services/fairy/mouse-through'
 import { protectPrivilegedWindowNavigation, setWindowAlwaysOnTop, transparentWindowConfig } from '../shared/window'
 import { INLAY_WINDOW_HEIGHT, inlayWindowBounds } from './bounds'
 import { setupInlayWindowInvokes } from './rpc/index.electron'
@@ -55,7 +56,7 @@ export function setupInlayWindowReusable(params: {
     window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true })
     setWindowAlwaysOnTop(window, true)
     // The page takes the pointer back over what it paints. `forward` keeps mouse moves reaching the page for that hit test.
-    window.setIgnoreMouseEvents(true, { forward: true })
+    setMouseThrough(window, true, { forward: true })
 
     const place = () => {
       if (!window.isDestroyed())

@@ -26,6 +26,7 @@ import { focusWindow } from '../../libs/electron/focus'
 import { baseUrl, getPreloadPath, getRendererRoot, load, withHashRoute } from '../../libs/electron/location'
 import { createWindowContext } from '../../libs/electron/window-context'
 import { createReusableWindow } from '../../libs/electron/window-manager'
+import { setMouseThrough } from '../../services/fairy/mouse-through'
 import { showWindowOnAllWorkspaces } from '../shared/app-icon'
 import { protectPrivilegedWindowNavigation, resizeBoundsByDelta, transparentWindowConfig } from '../shared/window'
 import { attachedChatOffset, chooseAttachedChatLayout, keepChatOnDisplay, preferredAttachedChatLayout, wholePixels } from './floating-placement'
@@ -449,7 +450,7 @@ export function setupFloatingChatWindow(params: {
     }
     // The renderer turns click-through off while the cursor is over a bubble
     // or a control. `forward` keeps mouse moves coming while it is on.
-    target.setIgnoreMouseEvents(true, { forward: true })
+    setMouseThrough(target, true, { forward: true })
     protectPrivilegedWindowNavigation(target)
 
     // `onlySameWindow` hears only this window and disposes with it.

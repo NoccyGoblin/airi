@@ -22,6 +22,7 @@ import {
 } from '../../../shared/eventa'
 import { onAppBeforeQuit, onAppWindowAllClosed } from '../../libs/bootkit/lifecycle'
 import { resizeWindowByDelta, setWindowAlwaysOnTop } from '../../windows/shared/window'
+import { setMouseThrough } from '../fairy/mouse-through'
 
 /** `customTitleBarWindowConfig` puts the traffic lights at y 15 to center them in a 44px title bar, so half of them is 7px. */
 const TRAFFIC_LIGHTS_HALF_HEIGHT = 7
@@ -116,7 +117,8 @@ export function createWindowService(params: {
 
   defineInvokeHandler(params.context, electron.window.setIgnoreMouseEvents, (opts, options) => {
     if (opts && params.window.webContents.id === options?.raw.ipcMainEvent.sender.id) {
-      params.window.setIgnoreMouseEvents(...opts)
+      // FAIRY: through the game mode helper, so a full-screen game never waits on the mouse hook.
+      setMouseThrough(params.window, ...opts)
     }
   })
 
