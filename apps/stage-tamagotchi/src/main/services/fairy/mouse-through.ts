@@ -37,6 +37,11 @@ const STALL_MS = 150
 const WATCH_MS = 100
 let watchdog: ReturnType<typeof setInterval> | undefined
 
+/** Whether a game or another full-screen app is in front now. */
+export function isGameMode() {
+  return gameMode
+}
+
 /** Turns game mode on or off for every window. */
 export function setMouseThroughGameMode(on: boolean) {
   if (gameMode === on)

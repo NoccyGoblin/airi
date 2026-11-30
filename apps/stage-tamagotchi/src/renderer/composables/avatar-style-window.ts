@@ -30,7 +30,8 @@ export function useAvatarStyleWindow() {
           live2dSize.value = before
       }
       else if (live2dSize.value?.width && live2dSize.value.height) {
-        await resize(live2dSize.value)
+        // A plain copy: IPC cannot clone the reactive proxy of the stored value.
+        await resize({ width: live2dSize.value.width, height: live2dSize.value.height })
       }
     }
     catch (error) {

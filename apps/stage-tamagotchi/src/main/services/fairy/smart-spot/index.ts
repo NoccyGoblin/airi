@@ -6,6 +6,7 @@ import type { Frame } from './layout'
 
 import process from 'node:process'
 
+import { Buffer } from 'node:buffer'
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, parse as parsePath } from 'node:path'
@@ -14,7 +15,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { useLogg } from '@guiiai/logg'
 import { defineInvokeHandler } from '@moeru/eventa'
 import { errorMessageFrom } from '@moeru/std'
-import { desktopCapturer, screen } from 'electron'
+import { screen } from 'electron'
 import { boolean, number, object, optional, parse, record, string } from 'valibot'
 
 import { electronGameFocus, electronSmartSpot } from '../../../../shared/eventa'
@@ -50,8 +51,26 @@ const FRAME_WIDTH = 480
 const OWNER_MOVE = 12
 /** The app must be away this many checks in a row before she goes back, so a quick Alt+Tab does not move her. */
 const AWAY_POLLS = 2
-/** Windows' own full-screen surfaces: the desktop, the Start menu, search, and the task switcher. */
-const NOT_APPS = new Set(['explorer', 'startmenuexperiencehost', 'searchhost', 'shellexperiencehost', 'lockapp'])
+/**
+ * Apps that can fill the screen but are not games or apps to sit out of the way of: Windows' own surfaces (the
+ * desktop, the Start menu, search, the task switcher), terminals, and tools.
+ */
+const NOT_APPS = new Set([
+  'explorer',
+  'startmenuexperiencehost',
+  'searchhost',
+  'shellexperiencehost',
+  'lockapp',
+  'powershell',
+  'pwsh',
+  'cmd',
+  'conhost',
+  'windowsterminal',
+  'taskmgr',
+  'mstsc',
+  'claude',
+  'code',
+])
 const GLIDE_MS = 450
 const FRAME_MS = 16
 
@@ -72,6 +91,42 @@ $name = (Get-Process -Id $id -ErrorAction SilentlyContinue).ProcessName
 `
 
 interface Front { name: string, x: number, y: number, width: number, height: number }
+
+/**
+ * Takes the screenshots in the PowerShell process, not in Electron. A capture in Electron's main process blocks it for
+ * about a quarter second, and during a game that shows up as mouse lag. GDI captures leave out windows with content
+ * protection, as Electron's capture does. It prints one base64 BGRA frame per screenshot, separated by spaces.
+ */
+function captureScript(area: { x: number, y: number, width: number, height: number }, frame: { width: number, height: number }) {
+  return `
+if (-not ('Fairy.SpotDpi' -as [type])) {
+  Add-Type -Namespace Fairy -Name SpotDpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
+  [void][Fairy.SpotDpi]::SetProcessDPIAware()
+}
+Add-Type -AssemblyName System.Drawing
+$frames = @()
+for ($i = 0; $i -lt ${FRAMES}; $i++) {
+  if ($i) { Start-Sleep -Milliseconds ${FRAME_GAP_MS} }
+  $full = New-Object System.Drawing.Bitmap ${area.width}, ${area.height}
+  $g = [System.Drawing.Graphics]::FromImage($full)
+  $g.CopyFromScreen(${area.x}, ${area.y}, 0, 0, $full.Size)
+  $g.Dispose()
+  $small = New-Object System.Drawing.Bitmap ${frame.width}, ${frame.height}, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+  $g = [System.Drawing.Graphics]::FromImage($small)
+  $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::Bilinear
+  $g.DrawImage($full, 0, 0, ${frame.width}, ${frame.height})
+  $g.Dispose()
+  $full.Dispose()
+  $lock = $small.LockBits((New-Object System.Drawing.Rectangle 0, 0, ${frame.width}, ${frame.height}), [System.Drawing.Imaging.ImageLockMode]::ReadOnly, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+  $bytes = New-Object byte[] (${frame.width * 4} * ${frame.height})
+  [System.Runtime.InteropServices.Marshal]::Copy($lock.Scan0, $bytes, 0, $bytes.Length)
+  $small.UnlockBits($lock)
+  $small.Dispose()
+  $frames += [Convert]::ToBase64String($bytes)
+}
+$frames -join ' '
+`
+}
 
 /** The display that a window fills, or nothing when it does not fill one. */
 function filledDisplay(front: Front): Display | undefined {
@@ -132,17 +187,14 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
     if (protect)
       window.setContentProtection(true)
     try {
-      const frames: Frame[] = []
-      for (let index = 0; index < FRAMES; index++) {
-        if (index)
-          await sleep(FRAME_GAP_MS)
-        const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: FRAME_WIDTH, height } })
-        const image = (sources.find(source => source.display_id === String(display.id)) ?? sources[0])?.thumbnail
-        if (!image || image.isEmpty())
-          throw new Error('the screen capture was empty')
-        const size = image.getSize()
-        frames.push({ width: size.width, height: size.height, data: new Uint8Array(image.toBitmap()) })
-      }
+      // Windows needs a moment before a window with new content protection leaves the captures.
+      if (protect)
+        await sleep(100)
+      const area = screen.dipToScreenRect(null, display.bounds)
+      const output = await shell.run(captureScript(area, { width: FRAME_WIDTH, height }))
+      const frames = output.trim().split(' ').filter(Boolean).map(text => ({ width: FRAME_WIDTH, height, data: new Uint8Array(Buffer.from(text, 'base64')) }))
+      if (frames.length !== FRAMES || frames.some(frame => frame.data.length !== FRAME_WIDTH * height * 4))
+        throw new Error('the screen capture was empty')
       return frames
     }
     finally {

@@ -12,6 +12,7 @@ import { app, powerMonitor, screen } from 'electron'
 
 import { electronActiveCharacter, electronAvatarState } from '../../../../shared/eventa'
 import { bubbleSay } from '../activity-bubble'
+import { isGameMode } from '../mouse-through'
 import { PowerShellHost } from '../pc-actions/powershell-host'
 import { setWanderPaused } from '../wander'
 import { flightDuration, flightPoint } from '../wander/path'
@@ -198,17 +199,24 @@ export function createDesktopLifeService(params: { context: ReturnType<typeof cr
       timer: setInterval(() => {
         if (!dance || window.isDestroyed())
           return
+        // A game came to the front. Smart spot moves her now, so she stops where she is.
+        if (isGameMode()) {
+          stopDance(false)
+          return
+        }
         const beat = (Date.now() - dance.startedAt) / SWAY_MS * Math.PI * 2
         moveTo(dance.center.x + Math.sin(beat) * SWAY_WIDTH, dance.center.y - Math.abs(Math.sin(beat)) * HOP_HEIGHT)
       }, FRAME_MS),
     }
   }
 
-  function stopDance() {
+  /** Ends the dance. With `goBack`, she returns to the spot where the dance started. */
+  function stopDance(goBack = true) {
     if (!dance)
       return
     clearInterval(dance.timer)
-    moveTo(dance.center.x, dance.center.y)
+    if (goBack)
+      moveTo(dance.center.x, dance.center.y)
     dance = undefined
     sendState('still')
     setWanderPaused('dancing', false)
@@ -218,6 +226,13 @@ export function createDesktopLifeService(params: { context: ReturnType<typeof cr
   const meterTimer = setInterval(() => {
     if (metering || window.isDestroyed())
       return
+    // During a game she does not dance: moving her window every frame can make the game stutter. The sound check
+    // also rests then.
+    if (isGameMode()) {
+      musicSince = 0
+      stopDance(false)
+      return
+    }
     metering = true
     const ownProcesses = new Set(app.getAppMetrics().map(metric => metric.pid))
     void meter.run(METER_SCRIPT)
