@@ -17,7 +17,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { desktopCapturer, screen } from 'electron'
 import { boolean, number, object, optional, parse, record, string } from 'valibot'
 
-import { electronSmartSpot } from '../../../../shared/eventa'
+import { electronGameFocus, electronSmartSpot } from '../../../../shared/eventa'
 import { bubbleSay } from '../activity-bubble'
 import { windowsKeptOutOfCaptures } from '../look-at-screen'
 import { FAIRY_DATA_DIR } from '../memory-files'
@@ -41,11 +41,6 @@ type Settings = InferOutput<typeof settingsSchema>
 const log = useLogg('fairy-smart-spot').useGlobalConfig()
 
 const POLL_MS = 3_000
-/** She checks her spot again this often, for menus that open later, such as bags or the shop. */
-const RECHECK_MS = 30_000
-/** She moves on a check only when she covers this much menu, and the new spot is clearly better. */
-const MOVE_MENU = 0.25
-const BETTER_BY = 1
 /** Screenshots for one look, this far apart. */
 const FRAMES = 3
 const FRAME_GAP_MS = 450
@@ -60,12 +55,12 @@ const GLIDE_MS = 450
 const FRAME_MS = 16
 
 const FRONT_SCRIPT = `
-Add-Type -Namespace Fairy -Name Spot -MemberDefinition @'
+if (-not ('Fairy.Spot' -as [type])) { Add-Type -Namespace Fairy -Name Spot -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 [DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(System.IntPtr hWnd, out int processId);
 [DllImport("user32.dll")] public static extern bool GetWindowRect(System.IntPtr hWnd, out RECT rect);
-'@ -ErrorAction SilentlyContinue
+'@ }
 $h = [Fairy.Spot]::GetForegroundWindow()
 $id = 0
 [void][Fairy.Spot]::GetWindowThreadProcessId($h, [ref]$id)
@@ -93,7 +88,8 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
   const shell = new PowerShellHost()
   const ownName = parsePath(process.execPath).name.toLowerCase()
   let settings: Settings = { enabled: true, spots: {} }
-  let session: { app: string, display: Display, before: { x: number, y: number }, placed?: { x: number, y: number }, ownerSpot: boolean, checkedAt: number, away: number } | undefined
+  /** A full-screen app in front. `moved` tells whether smart spot moved her for it, so she goes back afterwards. */
+  let session: { app: string, display: Display, before: { x: number, y: number }, placed?: { x: number, y: number }, ownerSpot: boolean, moved: boolean, away: number } | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
 
@@ -154,12 +150,14 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
     }
   }
 
-  /** Looks at the screen and moves her off the menus. Without `force`, she moves only when she covers a menu. */
-  async function findSpot(force: boolean) {
+  /**
+   * Looks at the screen once and moves her off the menus. Screen captures during a game can make it stutter, so she
+   * looks only when the app comes to the front, never again during it.
+   */
+  async function findSpot() {
     if (!session)
       return
     const { display } = session
-    session.checkedAt = Date.now()
     const grid = menuGrid(await look(display))
     if (!session || window.isDestroyed())
       return
@@ -168,16 +166,20 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
     const size = { width: bounds.width, height: bounds.height }
     const now = spotCost(grid, display.bounds, { ...from, ...size }, from)
     const best = bestSpot(grid, display.bounds, size, from)
-    if (!force && (now.menu < MOVE_MENU || best.cost > now.cost - BETTER_BY))
-      return
     log.log(`moving off the menus of ${session.app} (menu under her ${Math.round(now.menu * 100)}% → ${Math.round(best.menu * 100)}%)`)
     await glide({ x: display.bounds.x + best.x, y: display.bounds.y + best.y })
   }
 
   async function start(app: string, display: Display) {
     const bounds = window.getBounds()
-    session = { app, display, before: { x: bounds.x, y: bounds.y }, ownerSpot: false, checkedAt: 0, away: 0 }
+    session = { app, display, before: { x: bounds.x, y: bounds.y }, ownerSpot: false, moved: settings.enabled, away: 0 }
     setWanderPaused('smart-spot', true)
+    // Game mode: she draws fewer frames while a full-screen app is in front, so the game keeps its speed.
+    params.context.emit(electronGameFocus, { active: true })
+    if (!settings.enabled) {
+      log.log(`${app} fills the screen: game mode, she stays where she is`)
+      return
+    }
     const saved = settings.spots[app]
     if (saved) {
       // A spot from another screen size keeps its place in proportion.
@@ -189,14 +191,15 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
       return
     }
     log.log(`${app} fills the screen: looking for a free spot`)
-    await findSpot(true)
+    await findSpot()
   }
 
   async function end() {
     const ended = session
     session = undefined
     setWanderPaused('smart-spot', false)
-    if (ended && !window.isDestroyed()) {
+    params.context.emit(electronGameFocus, { active: false })
+    if (ended?.moved && !window.isDestroyed()) {
       log.log(`${ended.app} is gone: going back`)
       await glide(ended.before)
     }
@@ -204,7 +207,7 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
 
   /** Notices the owner's drag during the app, and keeps that spot for the app. */
   async function watchForDrag() {
-    if (!session)
+    if (!session?.moved)
       return
     const bounds = window.getBounds()
     if (isWanderPausedBesides('smart-spot') || !session.placed) {
@@ -224,11 +227,6 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
   }
 
   async function tick() {
-    if (!settings.enabled) {
-      if (session)
-        await end()
-      return
-    }
     const app = await front()
     if (!app || window.isDestroyed() || !window.isVisible())
       return
@@ -247,8 +245,6 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
       }
       session.away = 0
       await watchForDrag()
-      if (!session.ownerSpot && Date.now() - session.checkedAt > RECHECK_MS)
-        await findSpot(false)
       return
     }
     if (session && ++session.away >= AWAY_POLLS)

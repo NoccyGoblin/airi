@@ -73,6 +73,7 @@ import { setupDiscordBridge } from './bridges/discord'
 import { initializeElectronAuthCallbackBridge } from './bridges/electron-auth-callback'
 import { setupFileDropBridge } from './bridges/file-drop'
 import { setupGameBuddyBridge } from './bridges/game-buddy'
+import { setupGameModeBridge } from './bridges/game-mode'
 import { initializeIOTraceHubBridge } from './bridges/io-trace-hub'
 import { setupLiveModeBridge } from './bridges/live-mode'
 import { setupMidJobBridge } from './bridges/mid-job'
@@ -346,6 +347,8 @@ function createFullStageRuntime() {
   setupActiveCharacterBridge(context.value)
   // FAIRY: she comments on big moments in the owner's League match.
   setupGameBuddyBridge(context.value)
+  // FAIRY: she draws fewer frames while a full-screen game is in front.
+  setupGameModeBridge(context.value)
 
   return {
     async initialize() {
