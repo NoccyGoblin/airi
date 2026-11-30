@@ -35,7 +35,7 @@ function log(message) {
 }
 
 function git(...args) {
-  return execFileSync('git', args, { cwd: repoDir, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+  return execFileSync('git', args, { cwd: repoDir, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] })
 }
 
 /** A fingerprint of the code: the commit plus any changes that are not committed yet. */
@@ -62,11 +62,15 @@ function showNotice(text) {
   spawn('powershell', ['-NoProfile', '-Command', `(New-Object -ComObject WScript.Shell).Popup('${text}', 8, 'Lumi', 64)`], { detached: true, stdio: 'ignore', windowsHide: true }).unref()
 }
 
-function build(version) {
+const requireFromApp = createRequire(join(appDir, 'package.json'))
+
+async function build(version) {
   log('the code changed, building the user version')
-  showNotice('Lumi got an update. She starts in about a minute.')
-  const result = spawnSync('pnpm.cmd', ['exec', 'electron-vite', 'build'], { cwd: appDir, stdio: 'inherit', shell: true })
-  if (result.status !== 0)
+  showNotice('Lumi got an update and is installing it. She appears in about a minute.')
+  const electronVite = join(dirname(requireFromApp.resolve('electron-vite/package.json')), 'bin', 'electron-vite.js')
+  const child = spawn(process.execPath, [electronVite, 'build'], { cwd: appDir, stdio: 'inherit', windowsHide: true })
+  const code = await new Promise(resolvePromise => child.on('exit', resolvePromise))
+  if (code !== 0)
     return false
   writeFileSync(stampFile, JSON.stringify({ version, builtAt: Date.now() }))
   log('build done')
@@ -93,9 +97,18 @@ const MIME_TYPES = {
   '.wav': 'audio/wav',
 }
 
-/** Serves the built pages on localhost only. */
+let building = false
+
+/**
+ * Serves the built pages on localhost only. The server starts before a build, so the port is taken during the
+ * update and a second click on the shortcut says that she is already starting.
+ */
 function serveRenderer() {
   const server = createServer(async (request, response) => {
+    if (building) {
+      response.writeHead(503).end()
+      return
+    }
     try {
       const path = decodeURIComponent(new URL(request.url ?? '/', RENDERER_URL).pathname)
       let file = normalize(join(rendererDir, path))
@@ -138,17 +151,23 @@ function startDeveloperVersion() {
 }
 
 async function main() {
-  const version = codeVersion()
-  if (!buildIsCurrent(version) && !build(version)) {
-    log('the build failed')
-    startDeveloperVersion()
-    return
-  }
-
   const server = await serveRenderer()
+  const version = codeVersion()
+  if (!buildIsCurrent(version)) {
+    building = true
+    const built = await build(version)
+    building = false
+    if (!built) {
+      log('the build failed')
+      // The developer version needs the port.
+      await new Promise(resolvePromise => server.close(resolvePromise))
+      startDeveloperVersion()
+      return
+    }
+  }
   log(`serving the built pages on ${RENDERER_URL}`)
 
-  const electron = createRequire(join(appDir, 'package.json'))('electron')
+  const electron = requireFromApp('electron')
   const child = spawn(electron, ['.'], {
     cwd: appDir,
     stdio: 'inherit',

@@ -22,7 +22,7 @@ logs = root & "\fairy-data\logs"
 
 running = shell.Run("cmd /c netstat -ano | findstr " & q & ":5173 " & q & " | findstr LISTENING", 0, True)
 If running = 0 Then
-  shell.Popup "Lumi is already running.", 3, "Lumi", 64
+  shell.Popup "Lumi is already running, or she is still starting up.", 4, "Lumi", 64
   WScript.Quit
 End If
 
