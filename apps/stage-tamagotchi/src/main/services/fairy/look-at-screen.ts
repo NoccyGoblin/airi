@@ -6,9 +6,11 @@ import type { LookAtScreenResult } from '../../../shared/eventa'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 import { defineInvokeHandler } from '@moeru/eventa'
-import { BrowserWindow, desktopCapturer, screen } from 'electron'
+import { BrowserWindow, screen } from 'electron'
 
 import { electronLookAtScreen } from '../../../shared/eventa'
+import { PowerShellHost } from './pc-actions/powershell-host'
+import { captureJpegScript, jpegSize } from './screen-capture'
 
 /**
  * The longest side of the screenshot. 1600 keeps normal text readable for a local vision model, and needs about a third
@@ -85,24 +87,15 @@ export async function captureDisplay(window: BrowserWindow): Promise<LookAtScree
   return shot
 }
 
+/** Captures run in their own PowerShell, so they never block the main process. See ./screen-capture.ts. */
+const captureShell = new PowerShellHost()
+
 async function captureDisplayOf(display: Display): Promise<LookAtScreenResult & { width: number, height: number }> {
-  const { width, height } = display.size
-  const scale = Math.min(1, MAX_SIDE / Math.max(width, height)) * display.scaleFactor
-  const thumbnailSize = { width: Math.round(width * scale), height: Math.round(height * scale) }
-
-  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize })
-  const source = sources.find(s => s.display_id === String(display.id)) ?? sources[0]
-  if (!source || source.thumbnail.isEmpty())
+  const area = screen.dipToScreenRect(null, display.bounds)
+  const data = (await captureShell.run(captureJpegScript(area, MAX_SIDE, 85))).trim()
+  if (!data)
     throw new Error('Could not capture the screen.')
-
-  // Shrink to MAX_SIDE when the display is scaled, so the image keeps its real proportions.
-  let image = source.thumbnail
-  const size = image.getSize()
-  if (Math.max(size.width, size.height) > MAX_SIDE)
-    image = image.resize(size.width >= size.height ? { width: MAX_SIDE } : { height: MAX_SIDE })
-
-  const final = image.getSize()
-  return { mimeType: 'image/jpeg', data: image.toJPEG(85).toString('base64'), width: final.width, height: final.height }
+  return { mimeType: 'image/jpeg', data, ...jpegSize(area, MAX_SIDE) }
 }
 
 export function createLookAtScreenService(params: {

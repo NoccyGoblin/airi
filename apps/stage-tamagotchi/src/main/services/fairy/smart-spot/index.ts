@@ -20,11 +20,13 @@ import { boolean, number, object, optional, parse, record, string } from 'valibo
 
 import { electronGameFocus, electronSmartSpot } from '../../../../shared/eventa'
 import { bubbleSay } from '../activity-bubble'
+import { setGamePriority } from '../game-priority'
 import { windowsKeptOutOfCaptures } from '../look-at-screen'
 import { FAIRY_DATA_DIR } from '../memory-files'
 import { registerMode } from '../modes'
 import { setMouseThroughGameMode } from '../mouse-through'
 import { PowerShellHost } from '../pc-actions/powershell-host'
+import { captureFramesScript } from '../screen-capture'
 import { isWanderPausedBesides, setWanderPaused } from '../wander'
 import { bestSpot, menuGrid, spotCost } from './layout'
 
@@ -92,42 +94,6 @@ $name = (Get-Process -Id $id -ErrorAction SilentlyContinue).ProcessName
 
 interface Front { name: string, x: number, y: number, width: number, height: number }
 
-/**
- * Takes the screenshots in the PowerShell process, not in Electron. A capture in Electron's main process blocks it for
- * about a quarter second, and during a game that shows up as mouse lag. GDI captures leave out windows with content
- * protection, as Electron's capture does. It prints one base64 BGRA frame per screenshot, separated by spaces.
- */
-function captureScript(area: { x: number, y: number, width: number, height: number }, frame: { width: number, height: number }) {
-  return `
-if (-not ('Fairy.SpotDpi' -as [type])) {
-  Add-Type -Namespace Fairy -Name SpotDpi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'
-  [void][Fairy.SpotDpi]::SetProcessDPIAware()
-}
-Add-Type -AssemblyName System.Drawing
-$frames = @()
-for ($i = 0; $i -lt ${FRAMES}; $i++) {
-  if ($i) { Start-Sleep -Milliseconds ${FRAME_GAP_MS} }
-  $full = New-Object System.Drawing.Bitmap ${area.width}, ${area.height}
-  $g = [System.Drawing.Graphics]::FromImage($full)
-  $g.CopyFromScreen(${area.x}, ${area.y}, 0, 0, $full.Size)
-  $g.Dispose()
-  $small = New-Object System.Drawing.Bitmap ${frame.width}, ${frame.height}, ([System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-  $g = [System.Drawing.Graphics]::FromImage($small)
-  $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::Bilinear
-  $g.DrawImage($full, 0, 0, ${frame.width}, ${frame.height})
-  $g.Dispose()
-  $full.Dispose()
-  $lock = $small.LockBits((New-Object System.Drawing.Rectangle 0, 0, ${frame.width}, ${frame.height}), [System.Drawing.Imaging.ImageLockMode]::ReadOnly, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-  $bytes = New-Object byte[] (${frame.width * 4} * ${frame.height})
-  [System.Runtime.InteropServices.Marshal]::Copy($lock.Scan0, $bytes, 0, $bytes.Length)
-  $small.UnlockBits($lock)
-  $small.Dispose()
-  $frames += [Convert]::ToBase64String($bytes)
-}
-$frames -join ' '
-`
-}
-
 /** The display that a window fills, or nothing when it does not fill one. */
 function filledDisplay(front: Front): Display | undefined {
   if (!front.name || front.width <= 0)
@@ -163,6 +129,12 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
     }
   }
 
+  /** Whether a process with this name still runs. When PowerShell fails, it counts as running, so nothing changes. */
+  async function isRunning(name: string) {
+    const output = await shell.run(`[bool](Get-Process -Name '${name.replaceAll('\'', '\'\'')}' -ErrorAction SilentlyContinue)`).catch(() => 'True')
+    return output.trim() !== 'False'
+  }
+
   /** Glides her window to a point and keeps its size. See the NOTICE in wander about setPosition. */
   async function glide(to: { x: number, y: number }) {
     const from = window.getBounds()
@@ -191,7 +163,7 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
       if (protect)
         await sleep(100)
       const area = screen.dipToScreenRect(null, display.bounds)
-      const output = await shell.run(captureScript(area, { width: FRAME_WIDTH, height }))
+      const output = await shell.run(captureFramesScript(area, { width: FRAME_WIDTH, height }, FRAMES, FRAME_GAP_MS))
       const frames = output.trim().split(' ').filter(Boolean).map(text => ({ width: FRAME_WIDTH, height, data: new Uint8Array(Buffer.from(text, 'base64')) }))
       if (frames.length !== FRAMES || frames.some(frame => frame.data.length !== FRAME_WIDTH * height * 4))
         throw new Error('the screen capture was empty')
@@ -230,6 +202,7 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
     // Game mode: she draws fewer frames while a full-screen app is in front, so the game keeps its speed.
     params.context.emit(electronGameFocus, { active: true })
     setMouseThroughGameMode(true)
+    void setGamePriority(true, shell)
     if (!settings.enabled) {
       log.log(`${app} fills the screen: game mode, she stays where she is`)
       return
@@ -254,6 +227,7 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
     setWanderPaused('smart-spot', false)
     params.context.emit(electronGameFocus, { active: false })
     setMouseThroughGameMode(false)
+    void setGamePriority(false, shell)
     if (ended?.moved && !window.isDestroyed()) {
       log.log(`${ended.app} is gone: going back`)
       await glide(ended.before)
@@ -285,9 +259,13 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
     const app = await front()
     if (!app || window.isDestroyed() || !window.isVisible())
       return
-    // A click on her own window keeps everything as it is.
-    if (app.name.toLowerCase() === ownName)
+    // A click on her own window keeps everything as it is. But Windows also puts her in front when a game closes, so
+    // the session ends when its app is gone.
+    if (app.name.toLowerCase() === ownName) {
+      if (session && !(await isRunning(session.app)) && ++session.away >= AWAY_POLLS)
+        await end()
       return
+    }
     // The Windows desktop and the Start menu also fill the screen, but they are not apps to sit out of the way of.
     const display = NOT_APPS.has(app.name.toLowerCase()) ? undefined : filledDisplay(app)
     const herDisplay = screen.getDisplayMatching(window.getBounds())
@@ -350,6 +328,8 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
   })()
     .catch(error => log.warn(`could not read smart spot: ${errorMessageFrom(error)}`))
     .finally(loop)
+  // A quit or a crash during a game can leave her voice with the lower priority. A new start gives it back.
+  void setGamePriority(false, shell)
 
   return () => {
     unregister()
