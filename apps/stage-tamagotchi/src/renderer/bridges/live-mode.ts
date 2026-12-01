@@ -1,242 +1,215 @@
 import type { createContext } from '@moeru/eventa/adapters/electron/renderer'
-import type { ChatHistoryItem } from '@proj-airi/stage-ui/types/chat'
+import type { Conversation } from '@proj-airi/core-agent'
+
+import type { LiveModeLook } from '../../shared/eventa'
+import type { EyesVerdict } from './live-mode-eyes'
 
 import { defineInvoke } from '@moeru/eventa'
 import { errorMessageFrom } from '@moeru/std'
+import { ContextUpdateStrategy } from '@proj-airi/server-sdk'
+import { getChatHistoryItemCopyText } from '@proj-airi/stage-ui/components/scenarios/chat/utils'
+import { useLLM } from '@proj-airi/stage-ui/stores/ai/chat-llm/llm'
 import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
+import { useChatContextStore } from '@proj-airi/stage-ui/stores/chat/context-store'
 import { useChatSessionStore } from '@proj-airi/stage-ui/stores/chat/session-store'
-import { formatDistanceStrict } from 'date-fns'
+import { useContextObservabilityStore } from '@proj-airi/stage-ui/stores/devtools/context-observability'
+import { useAiriCardStore } from '@proj-airi/stage-ui/stores/modules/airi-card'
+import { useConsciousnessStore } from '@proj-airi/stage-ui/stores/modules/consciousness'
+import { useProviderStore } from '@proj-airi/stage-ui/stores/providers/provider'
+import { format, formatDistanceStrict } from 'date-fns'
 import { nanoid } from 'nanoid'
+import { watch } from 'vue'
 
-import { electronLiveModeLatestFrame, electronLiveModeSetActive, electronLiveModeTick } from '../../shared/eventa'
+import { electronLiveModeLook, electronLiveModeSetActive, electronLiveModeSpend, electronLiveModeSwitch } from '../../shared/eventa'
 import { useLiveModeStore } from '../stores/live-mode'
+import { commentGapMs, costUsd, eyesQuestion, fillEyesPrompt, parseEyes } from './live-mode-eyes'
 
 type RendererContext = ReturnType<typeof createContext>['context']
 
 export const LIVE_MODE_SOURCE = 'live-mode'
+const CONTEXT_ID = 'fairy:live-mode'
+/** The longest answer of her thinking. */
+const EYES_MAX_TOKENS = 500
+/** After the owner or she said something this recently, the two are talking, so she does not start a new topic. */
+const TALKING_MS = 30_000
+/** When the provider reports no token counts for a comment, it counts as this many. Her whole card goes along. */
+const COMMENT_TOKENS_GUESS = { inputTokens: 20_000, outputTokens: 200 }
 
-/** The pacing of live mode, in milliseconds. */
-export const LIVE_MODE_PACE = {
-  /** The chat must be quiet this long before the character looks by herself. */
-  quietBeforeLook: 30_000,
-  /** At most one look in this time. */
-  lookEvery: 30_000,
-  /** The character can check on the owner once, when her message has no answer for this long. */
-  noAnswer: 3 * 60_000,
-  /** After that, she looks again only when the chat was quiet this long. */
-  away: 15 * 60_000,
-}
-
-/** What live mode does on one beat. */
-export type LiveModeStep = 'wait' | 'first-look' | 'look' | 'check-in'
-
-export interface LiveModeState {
-  now: number
-  /** Real messages of the conversation in order. Notices are left out. */
-  messages: readonly {
-    id: string
-    role: 'user' | 'assistant'
-    at: number
-    /** The character said it by herself, not as an answer to the owner. */
-    proactive?: boolean
-  }[]
-  lastLookAt: number
-  /** When the owner turned live mode on. The first look comes right after it. */
-  turnedOnAt: number
-  /** The message of the character that she already got a check-in notice for. */
-  checkedInFor?: string
+/**
+ * Removes a notice from the chat, also when she answered it. Her answer stays, so screenshots and notices never fill
+ * up the chat.
+ */
+export async function dropNotice(sessionId: string, noticeId: string) {
+  const sessions = useChatSessionStore()
+  if ((sessions.sessionMessages[sessionId] ?? []).some(message => message.id === noticeId))
+    await sessions.deleteMessage({ sessionId, messageId: noticeId })
 }
 
 /**
- * Decides the next live mode step. When the character starts talking by herself, she waits for an answer. She can
- * check on the owner once when the answer takes long, and after that she only looks again when the owner was away for
- * a while. When she only answered the owner, the talk is over, and she can look again after a quiet moment.
+ * FAIRY: live mode in the main window. Her senses on the PC (main/services/fairy/live-mode) send a look when something
+ * happens on the owner's screen. She then thinks in a short call of her own: she updates her notebook of what the owner
+ * does and decides as herself whether this is the right moment to say something. Only then does she talk, as a notice
+ * in her chat with her whole card. The notice goes away afterwards, so only what she said stays.
  *
- * @example
- * nextLiveModeStep({ now: 100_000, messages: [], lastLookAt: 0, turnedOnAt: 0 }) // 'look'
- */
-export function nextLiveModeStep(state: LiveModeState): LiveModeStep {
-  if (state.lastLookAt < state.turnedOnAt)
-    return 'first-look'
-  const last = state.messages.at(-1)
-  const quietFor = last ? state.now - last.at : Number.POSITIVE_INFINITY
-  if (quietFor < LIVE_MODE_PACE.quietBeforeLook || state.now - state.lastLookAt < LIVE_MODE_PACE.lookEvery)
-    return 'wait'
-  if (!last || last.role === 'user' || !last.proactive)
-    return 'look'
-
-  // She started talking by herself, so she waits for an answer. A second unanswered message of hers is her check-in.
-  let unanswered = 0
-  for (let index = state.messages.length - 1; index >= 0 && state.messages[index].role === 'assistant' && state.messages[index].proactive; index--)
-    unanswered++
-  if (unanswered < 2 && state.checkedInFor !== last.id)
-    return quietFor >= LIVE_MODE_PACE.noAnswer ? 'check-in' : 'wait'
-  return quietFor >= LIVE_MODE_PACE.away ? 'look' : 'wait'
-}
-
-function messageTime(message: ChatHistoryItem) {
-  const completedAt = (message as { completedAt?: unknown }).completedAt
-  return typeof completedAt === 'number' ? completedAt : (message.createdAt ?? 0)
-}
-
-function isNotice(message: ChatHistoryItem) {
-  return message.role === 'user' && Boolean(message.notice)
-}
-
-/** The real messages of a conversation, with their times, for {@link nextLiveModeStep}. */
-export function conversationTimeline(messages: readonly ChatHistoryItem[]): LiveModeState['messages'] {
-  return messages
-    .filter(message => (message.role === 'user' || message.role === 'assistant') && !isNotice(message))
-    .map(message => ({
-      id: message.id ?? '',
-      role: message.role as 'user' | 'assistant',
-      at: messageTime(message),
-      proactive: message.role === 'assistant' && Boolean(message.proactive),
-    }))
-}
-
-/**
- * A small grey picture of a screenshot. Two of them tell whether the screen changed, without any upload.
- */
-async function fingerprint(bytes: Uint8Array<ArrayBuffer>, mimeType: string) {
-  const bitmap = await createImageBitmap(new Blob([bytes], { type: mimeType }))
-  const canvas = new OffscreenCanvas(48, 27)
-  const context = canvas.getContext('2d')!
-  context.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
-  bitmap.close()
-  const { data } = context.getImageData(0, 0, canvas.width, canvas.height)
-  const grey = new Uint8Array(canvas.width * canvas.height)
-  for (let index = 0; index < grey.length; index++)
-    grey[index] = (data[index * 4] + data[index * 4 + 1] + data[index * 4 + 2]) / 3
-  return grey
-}
-
-/** Whether two fingerprints differ enough to count as a new screen. */
-export function screenChanged(before: Uint8Array | undefined, after: Uint8Array) {
-  if (!before || before.length !== after.length)
-    return true
-  let difference = 0
-  for (let index = 0; index < after.length; index++)
-    difference += Math.abs(after[index] - before[index])
-  return difference / after.length > 4
-}
-
-/** Replaces the images of a stored notice with a short note, so old screenshots do not ride along with every request. */
-export function withoutImages(message: ChatHistoryItem): ChatHistoryItem {
-  if (message.role !== 'user' || !Array.isArray(message.content))
-    return message
-  return {
-    ...message,
-    content: message.content.map(part => part.type === 'image_url' ? { type: 'text' as const, text: '[The screenshot of this moment was removed to save space.]' } : part),
-  } as ChatHistoryItem
-}
-
-/**
- * FAIRY: live mode. While the owner has it on, the character in the active chat watches the screen and can start
- * talking by herself. A screenshot reaches her as a notice, so she decides from her own card what to say, or stays
- * quiet. A silent look leaves nothing in the chat, and a look she answered keeps its text without the image.
+ * Her notebook also goes along with every message as hidden context, so she knows what is on the screen when the
+ * owner talks to her, without a screenshot in the chat.
  */
 export function setupLiveModeBridge(context: RendererContext) {
   const live = useLiveModeStore()
-  const latestFrame = defineInvoke(context, electronLiveModeLatestFrame)
   const setActive = defineInvoke(context, electronLiveModeSetActive)
-  let active = false
+  const spend = defineInvoke(context, electronLiveModeSpend)
+  let notes = ''
+  let thinking = false
+  /** Her own live mode comments in this app run, newest last. */
+  const comments: Array<{ at: number, text: string }> = []
 
-  let running = false
-  let lastLookAt = 0
-  let lastScreen: Uint8Array | undefined
-  let checkedInFor: string | undefined
+  function shareNotes(text: string) {
+    useChatContextStore().ingestContextMessage({
+      id: nanoid(),
+      contextId: CONTEXT_ID,
+      strategy: ContextUpdateStrategy.ReplaceSelf,
+      metadata: { source: { id: CONTEXT_ID } },
+      text,
+      createdAt: Date.now(),
+    })
+  }
 
-  async function cleanUp(sessionId: string, noticeId: string) {
+  async function pay(usage: { inputTokens?: number, outputTokens?: number }, prices: LiveModeLook['prices']) {
+    const usd = costUsd(usage, prices)
+    if (usd > 0)
+      await spend({ usd }).catch(error => console.warn('[live-mode] could not count the cost', errorMessageFrom(error)))
+  }
+
+  /** Her short thinking call: the notebook and the decision. Returns nothing when the model gives no clear answer. */
+  async function think(look: LiveModeLook, unanswered: number): Promise<EyesVerdict | undefined> {
+    const consciousness = useConsciousnessStore()
+    if (!consciousness.activeProvider || !consciousness.activeModel)
+      return undefined
+    const cards = useAiriCardStore()
+    const card = cards.getCard(cards.activeCardId)
+    const name = card?.name ?? 'the character'
+    const character = [card?.description, card?.personality].filter(Boolean).join('\n\n')
+    const last = comments.at(-1)
+    const provider = await useProviderStore().getChatProviderInstance(consciousness.activeProvider, { reasoning: 'disabled' })
+    let reply = ''
+    let usage: { inputTokens?: number, outputTokens?: number, source: string } | undefined
+    const conversation: Conversation = { turns: [
+      { type: 'system', id: nanoid(), authority: 'system', content: [{ type: 'text', text: fillEyesPrompt(look.eyesPrompt, name, character) }] },
+      {
+        type: 'user',
+        id: nanoid(),
+        content: [
+          {
+            type: 'text',
+            text: eyesQuestion({
+              reason: look.reason,
+              app: look.app,
+              title: look.title,
+              time: format(new Date(), 'HH:mm'),
+              notes,
+              lastComment: last ? `"${last.text.slice(0, 200)}", ${formatDistanceStrict(last.at, Date.now())} ago` : undefined,
+              unanswered,
+            }),
+          },
+          { type: 'image', url: `data:${look.mimeType};base64,${look.data}` },
+        ],
+      },
+    ] }
+    await useLLM().stream(consciousness.activeModel, provider, conversation, {
+      supportsTools: false,
+      maxTokens: EYES_MAX_TOKENS,
+      abortSignal: AbortSignal.timeout(60_000),
+      onUsage: (reported) => {
+        usage = reported
+      },
+      onStreamEvent: (event) => {
+        if (event.type === 'text-delta')
+          reply += event.text
+      },
+    })
+    // Without reported counts, the image and the prompt count as about 3000 tokens.
+    await pay(usage?.source === 'reported' ? usage : { inputTokens: 3_000, outputTokens: 150 }, look.prices)
+    return parseEyes(reply)
+  }
+
+  /** She says something about the moment, in her chat, with her whole card. Only her words stay in the chat. */
+  async function comment(look: LiveModeLook, sessionId: string, verdict: EyesVerdict) {
+    const chat = useChatStore()
     const sessions = useChatSessionStore()
+    const noticeId = nanoid()
+    const startedAt = Date.now()
+    await chat.notifyConversation(sessionId, {
+      source: LIVE_MODE_SOURCE,
+      text: `Live mode: you decided to say something now. What caught your attention: ${verdict.why} What you have seen so far: ${verdict.notes} The image is the owner's screen right now.`,
+      messageId: noticeId,
+      attachments: [{ type: 'image', mimeType: look.mimeType, data: look.data }],
+    }, { waitForCompletion: true })
     const messages = sessions.sessionMessages[sessionId] ?? []
     const index = messages.findIndex(message => message.id === noticeId)
-    if (index < 0)
-      return
-    const answered = messages.slice(index + 1).some(message => message.role === 'assistant')
-    if (!answered)
-      await sessions.deleteMessage({ sessionId, messageId: noticeId })
-    else
-      await sessions.replaceSessionHistory(sessionId, messages.with(index, withoutImages(messages[index])))
+    const said = index < 0
+      ? ''
+      : messages.slice(index + 1).filter(message => message.role === 'assistant').map(getChatHistoryItemCopyText).join(' ').trim()
+    await dropNotice(sessionId, noticeId)
+    if (said)
+      comments.push({ at: Date.now(), text: said })
+    const reported = useContextObservabilityStore().lastPromptProjection?.reportedUsage
+    await pay(reported && reported.capturedAt >= startedAt ? reported : COMMENT_TOKENS_GUESS, look.prices)
   }
 
-  /** Keeps the screenshot of the owner's newest live message only. */
-  async function dropOldScreenshots(sessionId: string) {
-    const ids = live.screenshotMessageIds
-    if (ids.length < 2)
-      return
-    const sessions = useChatSessionStore()
-    const old = new Set(ids.slice(0, -1))
-    const messages = sessions.sessionMessages[sessionId] ?? []
-    if (messages.some(message => message.id && old.has(message.id)))
-      await sessions.replaceSessionHistory(sessionId, messages.map(message => message.id && old.has(message.id) ? withoutImages(message) : message))
-    live.screenshotMessageIds = ids.slice(-1)
-  }
-
-  async function beat() {
+  async function onLook(look: LiveModeLook) {
     const chat = useChatStore()
     const sessions = useChatSessionStore()
     const sessionId = sessions.activeSessionId
     if (!sessionId || chat.sending || chat.activeTurns.some(turn => turn.sessionId === sessionId))
       return
+    const messages = sessions.sessionMessages[sessionId] ?? []
+    const ownerSaid = messages.filter(message => message.role === 'user' && !message.notice).map(message => message.createdAt ?? 0)
+    const lastOwnerAt = ownerSaid.length ? Math.max(...ownerSaid) : 0
+    const unanswered = comments.filter(item => item.at > lastOwnerAt).length
 
-    await dropOldScreenshots(sessionId)
+    const verdict = await think(look, unanswered)
+    if (!verdict || !live.enabled)
+      return
+    notes = verdict.notes
+    shareNotes(`Live mode is on: you watch the owner's screen with them. What you have seen so far: ${notes}`)
+    if (!verdict.say)
+      return
 
     const now = Date.now()
-    const messages = conversationTimeline(sessions.sessionMessages[sessionId] ?? [])
-    const step = nextLiveModeStep({ now, messages, lastLookAt, turnedOnAt: live.enabledAt, checkedInFor })
-    if (step === 'wait')
+    const lastMessageAt = Math.max(0, ...messages.map(message => message.createdAt ?? 0))
+    const lastCommentAt = comments.at(-1)?.at ?? 0
+    if (now - lastMessageAt < TALKING_MS || now - lastCommentAt < commentGapMs(unanswered))
       return
-
-    const shot = await latestFrame()
-    if (!shot)
-      return
-    const bytes = Uint8Array.from(atob(shot.data), char => char.charCodeAt(0))
-    const screen = await fingerprint(bytes, shot.mimeType)
-    if (step === 'look' && !screenChanged(lastScreen, screen))
-      return
-    lastScreen = screen
-    lastLookAt = now
-
-    const last = messages.at(-1)
-    const quiet = last ? formatDistanceStrict(last.at, now) : undefined
-    let text: string
-    if (step === 'check-in') {
-      checkedInFor = last?.id
-      text = `Live mode: the owner has not answered your last message for ${quiet}. The image is their screen right now.`
-    }
-    else if (step === 'first-look') {
-      text = 'Live mode: the owner just turned on live mode. From now on you see their screen while they do their thing, and you can talk with them about it. The image is their screen right now.'
-    }
-    else {
-      text = `Live mode: you are watching the owner's screen. The image is their screen right now.${quiet ? ` The chat has been quiet for ${quiet}.` : ''}`
-    }
-
-    const noticeId = nanoid()
-    await chat.notifyConversation(sessionId, {
-      source: LIVE_MODE_SOURCE,
-      text,
-      messageId: noticeId,
-      attachments: [{ type: 'image', mimeType: shot.mimeType, data: shot.data }],
-    })
-    await cleanUp(sessionId, noticeId)
+    await comment(look, sessionId, verdict)
   }
 
-  return context.on(electronLiveModeTick, () => {
-    // Only the main window gets the beat. A switch left on from an earlier app run turns off, so watching always
-    // starts with a fresh choice of the owner.
-    live.forgetEarlierRun(performance.timeOrigin)
-    if (live.enabled !== active) {
-      active = live.enabled
-      setActive({ active }).catch(error => console.warn('[live-mode] capture switch failed', errorMessageFrom(error)))
+  const stopSwitch = context.on(electronLiveModeSwitch, (event) => {
+    if (event.body && event.body.on !== live.enabled)
+      live.toggle()
+  })
+
+  const stopWatch = watch(() => live.enabled, (on, before) => {
+    setActive({ active: on }).catch(error => console.warn('[live-mode] switch failed', errorMessageFrom(error)))
+    if (!on && before) {
+      notes = ''
+      shareNotes('Live mode is off. You do not see the owner\'s screen now.')
     }
-    if (!live.enabled || running)
+  }, { immediate: true })
+
+  const stopLooks = context.on(electronLiveModeLook, (event) => {
+    if (!event.body || thinking || !live.enabled)
       return
-    running = true
-    beat()
+    thinking = true
+    onLook(event.body)
       .catch(error => console.warn('[live-mode]', errorMessageFrom(error)))
       .finally(() => {
-        running = false
+        thinking = false
       })
   })
+
+  return () => {
+    stopSwitch()
+    stopWatch()
+    stopLooks()
+  }
 }

@@ -18,6 +18,7 @@ import { electronPhoneChatReply, electronPhoneChatRequest, electronPhoneInfo, el
 import { createH3Server } from '../../airi/http-server/server'
 import { FAIRY_DATA_DIR } from '../memory-files'
 import { readModes, setMode } from '../modes'
+import { fetchMorningWeather, morningNotice } from './morning'
 import { PHONE_ICON_SVG, PHONE_MANIFEST, PHONE_PAGE_HTML, PHONE_SERVICE_WORKER } from './page'
 import { addPushSubscription, pushPublicKey, sendPhoneNotification } from './push'
 
@@ -255,6 +256,18 @@ export function startPhoneServer() {
       else
         return json({ ok: false, error: 'Bad request' }, 400)
       return json(await controls())
+    }))
+
+    // The phone app asks for the morning message at the first unlock of the day, with the phone's rough location.
+    app.post('/api/morning', eventHandler(async (event) => {
+      if (!paired(event))
+        return json({ ok: false, error: 'Not paired' }, 401)
+      const body = await readBody(event, 1000)
+      const { lat, lon } = body ?? {}
+      const located = typeof lat === 'number' && typeof lon === 'number' && Math.abs(lat) <= 90 && Math.abs(lon) <= 180
+      const weather = located ? await fetchMorningWeather(lat, lon) : undefined
+      const reply = await askMainWindow({ kind: 'morning', text: morningNotice(new Date(), weather) })
+      return answer(reply, { reply: reply.reply ?? '' })
     }))
 
     app.post('/api/send', eventHandler(async (event) => {

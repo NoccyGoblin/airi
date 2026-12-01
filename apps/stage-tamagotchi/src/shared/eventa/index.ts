@@ -252,7 +252,7 @@ export const electronMemoryFilesChanged = defineEventa('eventa:event:electron:fa
 /** FAIRY: a message from the phone page, which the main window answers with `electronPhoneChatReply`. */
 export interface PhoneChatRequest {
   id: string
-  kind: 'send' | 'history' | 'characters' | 'switch' | 'chats' | 'open-chat' | 'new-chat' | 'card' | 'save-card' | 'look' | 'wake'
+  kind: 'send' | 'history' | 'characters' | 'switch' | 'chats' | 'open-chat' | 'new-chat' | 'card' | 'save-card' | 'look' | 'wake' | 'morning'
   /** For `open-chat`: the chat to make active, on the PC and the phone. */
   sessionId?: string
   /** For `save-card`: the new text of the active character's card. Missing fields stay as they are. */
@@ -261,6 +261,7 @@ export interface PhoneChatRequest {
   sprite?: boolean
   /** For `switch`: the character card to make active, on the PC and the phone. */
   characterId?: string
+  /** For `send`, the owner's message. For `morning`, the notice that asks her for a good-morning message. */
   text?: string
   /** A data URL of a JPEG, PNG, or WebP photo. */
   image?: string
@@ -425,12 +426,14 @@ export const electronCharacterSize = defineInvokeEventa<{ width: number, height:
 export const electronGameBuddy = defineInvokeEventa<{ enabled: boolean, comments: boolean, inMatch: boolean }, { enabled?: boolean, comments?: boolean } | undefined>('eventa:invoke:electron:fairy:game-buddy')
 /** FAIRY: a big moment in the owner's match. The main window lets her comment on it. */
 export const electronGameBuddyNotice = defineEventa<{ text: string }>('eventa:event:electron:fairy:game-buddy:notice')
+/** FAIRY: the owner watches a video, and the main window shows her a screenshot of it as a notice. */
+export const electronWatchTogetherNotice = defineEventa<{ text: string, mimeType: string, data: string }>('eventa:event:electron:fairy:watch-together:notice')
 /** FAIRY: a full-screen app, such as a game, came to the front or left it. The main window then draws fewer frames. */
 export const electronGameFocus = defineEventa<{ active: boolean }>('eventa:event:electron:fairy:game-focus')
 /** FAIRY: turns smart spot on or off, or forgets the spots the owner picked. `apps` names the apps with a picked spot. */
 export const electronSmartSpot = defineInvokeEventa<{ enabled: boolean, apps: string[] }, { enabled?: boolean, forget?: boolean } | undefined>('eventa:invoke:electron:fairy:smart-spot')
 /** FAIRY: the modes that the quick menu switches. */
-export const FAIRY_MODES = ['wander', 'mischief', 'gameBuddy', 'gameComments', 'smartSpot'] as const
+export const FAIRY_MODES = ['wander', 'mischief', 'gameBuddy', 'gameComments', 'smartSpot', 'watchTogether', 'liveMode'] as const
 export type FairyMode = typeof FAIRY_MODES[number]
 /** FAIRY: reads the modes, and switches one first when the request names it. */
 export const electronFairyModes = defineInvokeEventa<Partial<Record<FairyMode, boolean>>, { mode: FairyMode, on: boolean } | undefined>('eventa:invoke:electron:fairy:modes')
@@ -498,16 +501,24 @@ export interface PcCapture extends LookAtScreenResult {
 /** FAIRY: a screenshot of the display under the mouse pointer, without AIRI's windows. */
 export const electronPcCapture = defineInvokeEventa<PcCapture>('eventa:invoke:electron:fairy:pc-capture')
 
-/** FAIRY: a beat every few seconds to the main window. While live mode is on, the window decides there whether to look. */
-export const electronLiveModeTick = defineEventa<void>('eventa:event:electron:fairy:live-mode:tick')
-/** FAIRY: starts or stops the capture of the screen every second. Only the main window calls it. */
+/** FAIRY: turns her senses for live mode on or off. Only the main window calls it, when the owner flips the switch. */
 export const electronLiveModeSetActive = defineInvokeEventa<void, { active: boolean }>('eventa:invoke:electron:fairy:live-mode:set-active')
-/** A live capture of the screen. `at` is the capture time in epoch milliseconds. */
-export interface LiveModeFrame extends LookAtScreenResult {
-  at: number
+/** FAIRY: the quick menu or the phone flipped the live mode switch. The main window keeps the switch. */
+export const electronLiveModeSwitch = defineEventa<{ on: boolean }>('eventa:event:electron:fairy:live-mode:switch')
+/** FAIRY: something happened on the owner's screen, so she takes a look. The screenshot stays in memory only. */
+export interface LiveModeLook extends LookAtScreenResult {
+  /** What happened, for example "The owner switched to firefox". */
+  reason: string
+  app: string
+  title: string
+  /** Her thinking prompt from `fairy-data/live-mode-eyes.md`, with `{name}` and `{character}` to fill in. */
+  eyesPrompt: string
+  /** The model prices from `fairy-data/live-mode.json`, in US dollars per million tokens. */
+  prices: { input: number, output: number }
 }
-/** FAIRY: the newest live capture, or nothing while live mode is off. It stays in memory only. */
-export const electronLiveModeLatestFrame = defineInvokeEventa<LiveModeFrame | undefined>('eventa:invoke:electron:fairy:live-mode:latest-frame')
+export const electronLiveModeLook = defineEventa<LiveModeLook>('eventa:event:electron:fairy:live-mode:look')
+/** FAIRY: adds what one look or comment cost to today's total. Live mode stops for the day at the limit. */
+export const electronLiveModeSpend = defineInvokeEventa<{ spentUsd: number, limitUsd: number }, { usd: number }>('eventa:invoke:electron:fairy:live-mode:spend')
 
 /** FAIRY: a web search through Tavily, with a short answer and sources. Needs FAIRY_TAVILY_API_KEY. */
 export const electronWebSearch = defineInvokeEventa<unknown, WebSearchRequest>('eventa:invoke:electron:fairy:web-search')

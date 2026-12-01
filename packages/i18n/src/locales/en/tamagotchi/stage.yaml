@@ -61,6 +61,8 @@ docs:
   'mode-game-buddy': Game buddy
   'mode-game-comments': Talk during games
   'mode-smart-spot': Move off game menus
+  'mode-watch-together': Watch videos together
+  'mode-live': Live mode, always watching
   'mode-sprite': Sprite avatar
   'microphone-settings': Microphone settings…
   'keep-on-top': Keep on top

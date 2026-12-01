@@ -83,6 +83,7 @@ import { setupRoutinesBridge } from './bridges/routines'
 import { initializeStageThreeRuntimeTraceBridge } from './bridges/stage-three-runtime-trace'
 import { setupStopKeyBridge } from './bridges/stop-key'
 import { setupToolboxBridge } from './bridges/toolbox'
+import { setupWatchTogetherBridge } from './bridges/watch-together'
 import { useDevicePermissions } from './composables/use-device-permissions'
 import { useLanguage } from './composables/use-language'
 import { useFullscreenStore } from './stores/fullscreen'
@@ -347,6 +348,8 @@ function createFullStageRuntime() {
   setupActiveCharacterBridge(context.value)
   // FAIRY: she comments on big moments in the owner's League match.
   setupGameBuddyBridge(context.value)
+  // FAIRY: she watches YouTube videos with the owner and can react.
+  setupWatchTogetherBridge(context.value)
   // FAIRY: she draws fewer frames while a full-screen game is in front.
   setupGameModeBridge(context.value)
 

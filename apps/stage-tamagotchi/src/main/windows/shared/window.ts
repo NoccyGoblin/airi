@@ -17,7 +17,6 @@ import { WindowBackdropService } from '../../services/electron/window-backdrop'
 import { createBrowserService } from '../../services/fairy/browser'
 import { createFileActionsService } from '../../services/fairy/files'
 import { createLeagueService } from '../../services/fairy/league'
-import { createLiveModeFrameService } from '../../services/fairy/live-mode'
 import { createLookAtScreenService } from '../../services/fairy/look-at-screen'
 import { createMemoryFilesService } from '../../services/fairy/memory-files'
 import { createPcActionsService } from '../../services/fairy/pc-actions'
@@ -218,7 +217,6 @@ export async function setupBaseWindowElectronInvokes(params: {
   createLeagueService({ context: params.context })
   createWebKnowledgeService({ context: params.context })
   createPhoneInfoService({ context: params.context })
-  createLiveModeFrameService({ context: params.context })
   createPcActionsService({ context: params.context })
   createFileActionsService({ context: params.context })
   createRoutinesService({ context: params.context })

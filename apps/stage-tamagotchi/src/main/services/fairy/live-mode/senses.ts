@@ -1,0 +1,91 @@
+/**
+ * FAIRY: her senses in live mode. They run on the PC every two seconds and cost nothing: which app is in front, its
+ * window title, and how much a tiny grey copy of the screen changed. From that they decide when she takes a real
+ * look. Her thinking (renderer/bridges/live-mode.ts) then decides whether she says something.
+ */
+
+/** A real look waits this long after a change, so a page that loads or a quick Alt+Tab settles first. */
+export const SETTLE_MS = 2_500
+/** At most one look in this time, also when much happens. */
+export const MIN_LOOK_GAP_MS = 8_000
+/** While things move on screen, she glances again after this long. A still screen gets no glance. */
+export const GLANCE_MS = 60_000
+/** Mean grey change of the tiny screen copy, 0 to 255. Above it, the screen changed a lot at once. */
+const BIG_CHANGE = 30
+/** The summed change since the last look that makes a glance worth it. */
+const GLANCE_CHANGE = 40
+
+/** Apps whose screens she never looks at: password managers. */
+const PRIVATE_APPS = new Set(['keepass', 'keepassxc', 'bitwarden', '1password', 'lastpass', 'dashlane', 'enpass', 'nordpass'])
+/** Private browser windows. */
+const PRIVATE_TITLE = /InPrivate|Private Browsing|Incognito|Privénavigatie|Navigation privée/i
+
+export function isPrivate(front: { name: string, title: string }) {
+  return PRIVATE_APPS.has(front.name.toLowerCase()) || PRIVATE_TITLE.test(front.title)
+}
+
+/** A tiny grey copy of a BGRA screenshot. */
+export function greyFingerprint(bgra: Uint8Array) {
+  const grey = new Uint8Array(Math.floor(bgra.length / 4))
+  for (let index = 0; index < grey.length; index++)
+    grey[index] = (bgra[index * 4] + bgra[index * 4 + 1] + bgra[index * 4 + 2]) / 3
+  return grey
+}
+
+/** How much the screen changed between two grey copies, as the mean change of a pixel from 0 to 255. */
+export function screenChange(before: Uint8Array | undefined, after: Uint8Array) {
+  if (!before || before.length !== after.length || !after.length)
+    return 0
+  let sum = 0
+  for (let index = 0; index < after.length; index++)
+    sum += Math.abs(after[index] - before[index])
+  return sum / after.length
+}
+
+export interface SenseState {
+  app: string
+  title: string
+  lastLookAt: number
+  /** The summed screen change since the last look. */
+  changeSinceLook: number
+  /** A change that waits to settle before she looks. */
+  pending?: { reason: string, at: number }
+}
+
+export function freshSenses(): SenseState {
+  return { app: '', title: '', lastLookAt: 0, changeSinceLook: 0 }
+}
+
+/**
+ * One beat of her senses. Returns the next state, and a reason when she takes a look now.
+ *
+ * @example
+ * nextLook(freshSenses(), 10_000, { app: 'firefox', title: 'News' }, 0) // a pending look, no look yet
+ */
+export function nextLook(state: SenseState, now: number, sight: { app: string, title: string }, change: number): { state: SenseState, look?: string } {
+  const next: SenseState = { ...state, changeSinceLook: state.changeSinceLook + change }
+  if (sight.app !== state.app) {
+    next.pending = { reason: `The owner switched to ${sight.app}${sight.title ? ` ("${sight.title}")` : ''}.`, at: now }
+  }
+  else if (sight.title !== state.title && sight.title) {
+    next.pending = { reason: `${sight.app} now shows "${sight.title}".`, at: now }
+  }
+  else if (change >= BIG_CHANGE && !next.pending) {
+    next.pending = { reason: 'The screen changed a lot.', at: now }
+  }
+  next.app = sight.app
+  next.title = sight.title
+
+  const canLook = now - state.lastLookAt >= MIN_LOOK_GAP_MS
+  let look: string | undefined
+  if (next.pending && canLook && now - next.pending.at >= SETTLE_MS)
+    look = next.pending.reason
+  else if (!next.pending && canLook && now - state.lastLookAt >= GLANCE_MS && next.changeSinceLook >= GLANCE_CHANGE)
+    look = 'A glance at what is happening now.'
+  if (look) {
+    next.pending = undefined
+    next.lastLookAt = now
+    next.changeSinceLook = 0
+  }
+  return { state: next, look }
+}

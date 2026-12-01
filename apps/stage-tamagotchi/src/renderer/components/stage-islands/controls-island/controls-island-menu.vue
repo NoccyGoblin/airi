@@ -145,6 +145,8 @@ const mischiefMode = modeSwitch('mischief')
 const gameBuddyMode = modeSwitch('gameBuddy')
 const gameCommentsMode = modeSwitch('gameComments')
 const smartSpotMode = modeSwitch('smartSpot')
+const watchTogetherMode = modeSwitch('watchTogether')
+const liveModeSwitch = modeSwitch('liveMode')
 const avatarStyle = useAvatarStyle()
 const spriteMode = computed({
   get: () => avatarStyle.value === 'sprite',
@@ -364,6 +366,12 @@ useBackdropSurface(() => modesSurfaceAnchor.value?.closest<HTMLElement>('[role="
           </MenuSwitchItem>
           <MenuSwitchItem v-model="smartSpotMode">
             {{ t('tamagotchi.stage.controls-island.mode-smart-spot') }}
+          </MenuSwitchItem>
+          <MenuSwitchItem v-model="watchTogetherMode">
+            {{ t('tamagotchi.stage.controls-island.mode-watch-together') }}
+          </MenuSwitchItem>
+          <MenuSwitchItem v-model="liveModeSwitch">
+            {{ t('tamagotchi.stage.controls-island.mode-live') }}
           </MenuSwitchItem>
         </DropdownMenuSubContent>
       </DropdownMenuPortal>

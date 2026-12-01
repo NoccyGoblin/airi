@@ -57,6 +57,7 @@ import { createSmartSpotService } from '../../../services/fairy/smart-spot'
 import { createStickyNotesService } from '../../../services/fairy/sticky-notes'
 import { createStopKeyService } from '../../../services/fairy/stop-key'
 import { createWanderService } from '../../../services/fairy/wander'
+import { createWatchTogetherService } from '../../../services/fairy/watch-together'
 import { setupBaseWindowElectronInvokes } from '../../shared/window'
 
 export async function setupMainWindowElectronInvokes(params: {
@@ -129,6 +130,8 @@ export async function setupMainWindowElectronInvokes(params: {
   onWindowClosed(params.window, createGameBuddyService({ context }))
   // FAIRY: smart spot keeps her off the menus of a full-screen game.
   onWindowClosed(params.window, createSmartSpotService({ context, window: params.window }))
+  // FAIRY: watch together, she looks at a YouTube video now and then and can react.
+  onWindowClosed(params.window, createWatchTogetherService({ context, window: params.window }))
   // FAIRY: the images of her sprite avatar.
   onWindowClosed(params.window, createAvatarImagesService({ context, window: params.window }))
   const stopIOTraceRecording = registerIOTraceRecording(context, params.ioTraceRecording)

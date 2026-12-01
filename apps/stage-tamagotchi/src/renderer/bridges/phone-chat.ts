@@ -15,6 +15,7 @@ import { useChatSessionStore } from '@proj-airi/stage-ui/stores/chat/session-sto
 import { useAiriCardStore } from '@proj-airi/stage-ui/stores/modules/airi-card'
 import { useHearingStore } from '@proj-airi/stage-ui/stores/modules/hearing'
 import { useSpeechStore } from '@proj-airi/stage-ui/stores/modules/speech'
+import { nanoid } from 'nanoid'
 
 import { electronPhoneChatReply, electronPhoneChatRequest } from '../../shared/eventa'
 import { useAvatarStyle } from '../stores/avatar-style'
@@ -270,6 +271,16 @@ export function setupPhoneChatBridge(context: RendererContext) {
         if (request.sprite !== undefined)
           style.value = request.sprite ? 'sprite' : 'live2d'
         await send({ id: request.id, ok: true, sprite: style.value === 'sprite' }, sessionId)
+        return
+      }
+      if (request.kind === 'morning') {
+        // Her good-morning message for the phone's notification. It is a notice, so it gets no tools.
+        const noticeId = nanoid()
+        await useChatStore().notifyConversation(sessionId, { source: 'morning', text: request.text ?? '', messageId: noticeId }, { waitForCompletion: true })
+        const messages = sessions.sessionMessages[sessionId] ?? []
+        const after = messages.slice(messages.findIndex(message => message.id === noticeId) + 1)
+        const text = toPhoneMessages(after).filter(message => message.role === 'assistant').map(message => message.text).join('\n\n')
+        await send({ id: request.id, ok: Boolean(text), reply: text, error: text ? undefined : 'No morning message came.' }, sessionId)
         return
       }
       if (request.kind === 'history') {

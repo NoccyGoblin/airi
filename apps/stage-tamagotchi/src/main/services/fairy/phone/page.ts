@@ -284,6 +284,8 @@ export const PHONE_PAGE_HTML = /* html */ `<!doctype html>
     for (const e of document.querySelectorAll('.letter')) e.textContent = (value.trim()[0] || '?').toUpperCase()
     document.title = value
     text.placeholder = 'Message ' + value + '…'
+    // The phone app shows her name on its home screen widget and morning message.
+    if (window.FairyApp && window.FairyApp.setName) window.FairyApp.setName(value)
   }
 
   // -- Views --
@@ -580,6 +582,8 @@ export const PHONE_PAGE_HTML = /* html */ `<!doctype html>
     ['gameBuddy', '🎮', 'Game buddy', 'Reacts to your League matches.'],
     ['gameComments', '🗣️', 'Talk during games', 'Spoken comments on big moments.'],
     ['smartSpot', '🪟', 'Move off game menus', 'Sits where game menus are not.'],
+    ['watchTogether', '📺', 'Watch videos together', 'Reacts to YouTube videos now and then.'],
+    ['liveMode', '👀', 'Live mode', 'Always watches your screen and talks when it feels right.'],
   ]
   function switchRow(emoji, title, hint, checked, onChange, disabled) {
     const row = el('label', 'setting')
@@ -628,6 +632,14 @@ export const PHONE_PAGE_HTML = /* html */ `<!doctype html>
         window.FairyApp.setWake(on)
         toast(on ? 'Say "Hey ' + name + '" any time' : 'Stopped listening')
       }))
+      // The morning message comes at the first unlock, which the wake word listener notices.
+      if (window.FairyApp.setMorning) {
+        const wake = window.FairyApp.wakeOn()
+        box.appendChild(switchRow('🌅', 'Morning message', wake ? 'A good morning with the weather when you first unlock your phone. Uses your rough location.' : 'Turn on Hey ' + name + ' first. It notices when you unlock your phone.', window.FairyApp.morningOn(), (on) => {
+          window.FairyApp.setMorning(on)
+          toast(on ? 'Good mornings are on' : 'Good mornings are off')
+        }, !wake))
+      }
       if (!window.FairyApp.isAssistant())
         box.appendChild(linkRow('🧭', 'Make ' + name + ' your assistant', 'Then "Hey ' + name + '" and the side button open her straight away.', () => window.FairyApp.openAssistantSettings()))
     }

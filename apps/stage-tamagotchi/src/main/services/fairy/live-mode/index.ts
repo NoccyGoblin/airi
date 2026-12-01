@@ -1,0 +1,206 @@
+import type { createContext } from '@moeru/eventa/adapters/electron/main'
+import type { BrowserWindow } from 'electron'
+
+import type { SenseState } from './senses'
+
+import process from 'node:process'
+
+import { Buffer } from 'node:buffer'
+import { existsSync } from 'node:fs'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join, parse as parsePath } from 'node:path'
+
+import { useLogg } from '@guiiai/logg'
+import { defineInvokeHandler } from '@moeru/eventa'
+import { errorMessageFrom } from '@moeru/std'
+import { format } from 'date-fns'
+import { powerMonitor, screen } from 'electron'
+import { number, object, optional, parse, string } from 'valibot'
+
+import { electronLiveModeLook, electronLiveModeSetActive, electronLiveModeSpend, electronLiveModeSwitch } from '../../../../shared/eventa'
+import { bubbleSay } from '../activity-bubble'
+import { readFrontWindow } from '../front-window'
+import { setWindowsOutOfCaptures } from '../look-at-screen'
+import { FAIRY_DATA_DIR } from '../memory-files'
+import { registerMode } from '../modes'
+import { isGameMode } from '../mouse-through'
+import { PowerShellHost } from '../pc-actions/powershell-host'
+import { captureFramesScript, captureJpegScript } from '../screen-capture'
+import { freshSenses, greyFingerprint, isPrivate, nextLook, screenChange } from './senses'
+
+/**
+ * FAIRY: live mode in the main process. While the owner has it on, her senses (./senses.ts) watch the screen every two
+ * seconds for free, and when something happens she takes a real look: a screenshot that goes to the main window, where
+ * she thinks about it and decides whether to say something (renderer/bridges/live-mode.ts). Screenshots stay in
+ * memory and never go into the chat.
+ *
+ * - She does not watch during games, while the owner is away, on password managers, or in private browser windows.
+ * - Each day has a spending limit, `fairy-data/live-mode.json`. At the limit she stops watching until the next day.
+ */
+
+const log = useLogg('fairy-live-mode').useGlobalConfig()
+const SETTINGS_FILE = join(FAIRY_DATA_DIR, 'live-mode.json')
+const EYES_FILE = join(FAIRY_DATA_DIR, 'live-mode-eyes.md')
+
+const BEAT_MS = 2_000
+/** The owner counts as away after this many seconds without mouse or keyboard. */
+const AWAY_SECONDS = 180
+/** The longest side of her real look. Smaller costs fewer tokens and still shows what happens. */
+const LOOK_SIDE = 1024
+const FINGERPRINT = { width: 32, height: 18 }
+
+const settingsSchema = object({
+  /** About one euro. */
+  dailyLimitUsd: optional(number(), 1.1),
+  /** The price of her model, Claude Haiku 5.5 by default, in US dollars per million tokens. */
+  inputUsdPerMillion: optional(number(), 0.1),
+  outputUsdPerMillion: optional(number(), 0.5),
+  day: optional(string(), ''),
+  spentUsd: optional(number(), 0),
+})
+type Settings = ReturnType<typeof parse<typeof settingsSchema>>
+
+/** The first version of her thinking prompt. The owner can change the file. `{name}` and `{character}` get filled in. */
+const DEFAULT_EYES = `You are the inner thoughts of {name} while she watches the owner's screen with them, like a friend who sits next to them. You never talk to the owner here. You only think.
+
+Who {name} is:
+{character}
+
+Keep a short notebook of what the owner is doing and what happened so far, in a few sentences, so {name} can follow along over time and remembers what she already saw and said.
+
+Then think about whether this is the right moment for {name} to say something. It is when she has something worth saying: a real reaction, something funny, an opinion, a helpful thought, or because the owner just started something new. It is not when she would only describe the screen, repeat herself, or interrupt at a bad moment. Decide as {name} would.
+
+Answer with JSON only, in this shape:
+{"notes": "the updated notebook", "say": true or false, "why": "what she wants to react to, in one sentence"}
+`
+
+export function createLiveModeService(params: { context: ReturnType<typeof createContext>['context'], window: BrowserWindow }) {
+  const shell = new PowerShellHost()
+  const ownName = parsePath(process.execPath).name.toLowerCase()
+  let settings: Settings = parse(settingsSchema, {})
+  let active = false
+  let senses: SenseState = freshSenses()
+  let lastGrey: Uint8Array | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let stopped = false
+  let toldLimit = ''
+
+  const loaded = (async () => {
+    if (existsSync(SETTINGS_FILE))
+      settings = parse(settingsSchema, JSON.parse(await readFile(SETTINGS_FILE, 'utf8')))
+    if (!existsSync(EYES_FILE)) {
+      await mkdir(FAIRY_DATA_DIR, { recursive: true })
+      await writeFile(EYES_FILE, DEFAULT_EYES)
+    }
+  })().catch(error => log.warn(`could not read live mode settings: ${errorMessageFrom(error)}`))
+
+  async function save() {
+    await mkdir(FAIRY_DATA_DIR, { recursive: true })
+    await writeFile(SETTINGS_FILE, `${JSON.stringify(settings, null, 2)}\n`)
+  }
+
+  /** Today's spending. A new day starts at zero. */
+  function today() {
+    const day = format(new Date(), 'yyyy-MM-dd')
+    if (settings.day !== day)
+      settings = { ...settings, day, spentUsd: 0 }
+    return settings
+  }
+
+  async function beat() {
+    if (!active || params.window.isDestroyed() || isGameMode() || powerMonitor.getSystemIdleTime() >= AWAY_SECONDS)
+      return
+    const budget = today()
+    if (budget.spentUsd >= budget.dailyLimitUsd) {
+      if (toldLimit !== budget.day) {
+        toldLimit = budget.day
+        log.log(`live mode reached today's limit of $${budget.dailyLimitUsd}`)
+        bubbleSay('I watched a lot today. I will rest my eyes until tomorrow.', 4000)
+      }
+      return
+    }
+    const front = await readFrontWindow(shell)
+    if (!front?.name || front.name.toLowerCase() === ownName)
+      return
+    if (isPrivate(front)) {
+      // A private window counts as another app, so she looks again when the owner comes back from it.
+      senses = { ...senses, app: 'private', title: '', pending: undefined }
+      return
+    }
+
+    const box = screen.screenToDipRect(null, { x: front.x, y: front.y, width: Math.max(1, front.width), height: Math.max(1, front.height) })
+    const area = screen.dipToScreenRect(null, screen.getDisplayMatching(box).bounds)
+    const tiny = (await shell.run(captureFramesScript(area, FINGERPRINT, 1, 0))).trim()
+    const grey = greyFingerprint(new Uint8Array(Buffer.from(tiny, 'base64')))
+    const change = screenChange(lastGrey, grey)
+    lastGrey = grey
+
+    const result = nextLook(senses, Date.now(), { app: front.name, title: front.title.slice(0, 200) }, change)
+    senses = result.state
+    if (!result.look)
+      return
+    const data = (await shell.run(captureJpegScript(area, LOOK_SIDE, 80))).trim()
+    if (!data)
+      return
+    const eyesPrompt = await readFile(EYES_FILE, 'utf8').catch(() => DEFAULT_EYES)
+    params.context.emit(electronLiveModeLook, {
+      reason: result.look,
+      app: front.name,
+      title: front.title.slice(0, 200),
+      mimeType: 'image/jpeg',
+      data,
+      eyesPrompt,
+      prices: { input: settings.inputUsdPerMillion, output: settings.outputUsdPerMillion },
+    })
+  }
+
+  function loop() {
+    if (stopped || !active)
+      return
+    void beat()
+      .catch(error => log.warn(`live mode beat failed: ${errorMessageFrom(error)}`))
+      .finally(() => {
+        if (!stopped && active)
+          timer = setTimeout(loop, BEAT_MS)
+      })
+  }
+
+  function setActive(on: boolean) {
+    if (on === active)
+      return
+    active = on
+    clearTimeout(timer)
+    senses = freshSenses()
+    lastGrey = undefined
+    // Her own windows stay out of every capture while she watches, so they do not flicker on each look.
+    setWindowsOutOfCaptures(on)
+    log.log(on ? 'live mode on: watching the screen' : 'live mode off')
+    bubbleSay(on ? 'Live mode: I am watching along now.' : 'Live mode off: I stopped watching.', 2500)
+    if (on)
+      void loaded.then(loop)
+  }
+
+  defineInvokeHandler(params.context, electronLiveModeSetActive, ({ active: on }) => setActive(on))
+
+  defineInvokeHandler(params.context, electronLiveModeSpend, async ({ usd }) => {
+    const budget = today()
+    settings = { ...budget, spentUsd: budget.spentUsd + Math.max(0, usd) }
+    await save().catch(error => log.warn(`could not save live mode spending: ${errorMessageFrom(error)}`))
+    return { spentUsd: settings.spentUsd, limitUsd: settings.dailyLimitUsd }
+  })
+
+  // The quick menu and the phone flip the switch through the main window, which keeps it.
+  const unregister = registerMode('liveMode', {
+    get: () => active,
+    set: on => params.context.emit(electronLiveModeSwitch, { on }),
+  })
+
+  return () => {
+    unregister()
+    stopped = true
+    clearTimeout(timer)
+    shell.stop()
+    if (active)
+      setWindowsOutOfCaptures(false)
+  }
+}
