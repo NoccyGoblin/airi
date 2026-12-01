@@ -43,6 +43,7 @@ import { createWidgetsService } from '../../../services/airi/widgets'
 import { createAutoUpdaterService } from '../../../services/electron'
 import { createActivityBubbleService } from '../../../services/fairy/activity-bubble'
 import { createAvatarImagesService } from '../../../services/fairy/avatar-images'
+import { createBackupService } from '../../../services/fairy/backup'
 import { createDesktopLifeService } from '../../../services/fairy/desktop-life'
 import { createDiscordBotService } from '../../../services/fairy/discord'
 import { createFileDropService } from '../../../services/fairy/file-drop'
@@ -51,13 +52,13 @@ import { createLiveModeService } from '../../../services/fairy/live-mode'
 import { startLocalVoiceServer } from '../../../services/fairy/local-voice'
 import { createMiniGamesService } from '../../../services/fairy/mini-games'
 import { createMischiefService } from '../../../services/fairy/mischief'
+import { registerGamingMode } from '../../../services/fairy/modes'
 import { createPhoneService } from '../../../services/fairy/phone'
 import { createRoutineScheduler } from '../../../services/fairy/routines'
 import { createSmartSpotService } from '../../../services/fairy/smart-spot'
 import { createStickyNotesService } from '../../../services/fairy/sticky-notes'
 import { createStopKeyService } from '../../../services/fairy/stop-key'
 import { createWanderService } from '../../../services/fairy/wander'
-import { createWatchTogetherService } from '../../../services/fairy/watch-together'
 import { setupBaseWindowElectronInvokes } from '../../shared/window'
 
 export async function setupMainWindowElectronInvokes(params: {
@@ -130,8 +131,10 @@ export async function setupMainWindowElectronInvokes(params: {
   onWindowClosed(params.window, createGameBuddyService({ context }))
   // FAIRY: smart spot keeps her off the menus of a full-screen game.
   onWindowClosed(params.window, createSmartSpotService({ context, window: params.window }))
-  // FAIRY: watch together, she looks at a YouTube video now and then and can react.
-  onWindowClosed(params.window, createWatchTogetherService({ context, window: params.window }))
+  // FAIRY: one switch for game buddy, its comments, and smart spot.
+  onWindowClosed(params.window, registerGamingMode())
+  // FAIRY: a daily backup of her memories, cards, chats, and settings on another drive.
+  onWindowClosed(params.window, createBackupService())
   // FAIRY: the images of her sprite avatar.
   onWindowClosed(params.window, createAvatarImagesService({ context, window: params.window }))
   const stopIOTraceRecording = registerIOTraceRecording(context, params.ioTraceRecording)

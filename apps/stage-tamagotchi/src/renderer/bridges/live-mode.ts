@@ -20,7 +20,7 @@ import { format, formatDistanceStrict } from 'date-fns'
 import { nanoid } from 'nanoid'
 import { watch } from 'vue'
 
-import { electronLiveModeLook, electronLiveModeSetActive, electronLiveModeSpend, electronLiveModeSwitch } from '../../shared/eventa'
+import { electronLiveModeLook, electronLiveModeSetActive, electronLiveModeSpend } from '../../shared/eventa'
 import { useLiveModeStore } from '../stores/live-mode'
 import { commentGapMs, costUsd, eyesQuestion, fillEyesPrompt, parseEyes } from './live-mode-eyes'
 
@@ -46,7 +46,8 @@ export async function dropNotice(sessionId: string, noticeId: string) {
 }
 
 /**
- * FAIRY: live mode in the main window. Her senses on the PC (main/services/fairy/live-mode) send a look when something
+ * FAIRY: live mode in the main window. It is on whenever she runs, and the chat window's camera button pauses it. Her
+ * senses on the PC (main/services/fairy/live-mode) send a look when something
  * happens on the owner's screen. She then thinks in a short call of her own: she updates her notebook of what the owner
  * does and decides as herself whether this is the right moment to say something. Only then does she talk, as a notice
  * in her chat with her whole card. The notice goes away afterwards, so only what she said stays.
@@ -105,6 +106,7 @@ export function setupLiveModeBridge(context: RendererContext) {
               reason: look.reason,
               app: look.app,
               title: look.title,
+              nowPlaying: look.nowPlaying,
               time: format(new Date(), 'HH:mm'),
               notes,
               lastComment: last ? `"${last.text.slice(0, 200)}", ${formatDistanceStrict(last.at, Date.now())} ago` : undefined,
@@ -171,7 +173,7 @@ export function setupLiveModeBridge(context: RendererContext) {
     if (!verdict || !live.enabled)
       return
     notes = verdict.notes
-    shareNotes(`Live mode is on: you watch the owner's screen with them. What you have seen so far: ${notes}`)
+    shareNotes(`Live mode is on: you watch the owner's screen with them. What you have seen so far: ${notes}${look.nowPlaying ? ` Music playing now: ${look.nowPlaying}.` : ''}`)
     if (!verdict.say)
       return
 
@@ -183,10 +185,8 @@ export function setupLiveModeBridge(context: RendererContext) {
     await comment(look, sessionId, verdict)
   }
 
-  const stopSwitch = context.on(electronLiveModeSwitch, (event) => {
-    if (event.body && event.body.on !== live.enabled)
-      live.toggle()
-  })
+  // She watches whenever she runs. A pause from the chat window lasts until the next start.
+  live.resumeAfterRestart(performance.timeOrigin)
 
   const stopWatch = watch(() => live.enabled, (on, before) => {
     setActive({ active: on }).catch(error => console.warn('[live-mode] switch failed', errorMessageFrom(error)))
@@ -208,7 +208,6 @@ export function setupLiveModeBridge(context: RendererContext) {
   })
 
   return () => {
-    stopSwitch()
     stopWatch()
     stopLooks()
   }

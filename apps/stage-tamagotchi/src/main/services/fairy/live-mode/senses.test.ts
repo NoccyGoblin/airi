@@ -5,7 +5,7 @@ import { freshSenses, GLANCE_MS, greyFingerprint, isPrivate, MIN_LOOK_GAP_MS, ne
 const video = { app: 'firefox', title: 'Cute cats - YouTube' }
 
 /** Runs beats two seconds apart and returns the looks with their times. */
-function run(steps: Array<{ sight: { app: string, title: string }, change?: number }>, start = 100_000) {
+function run(steps: Array<{ sight: { app: string, title: string, song?: string }, change?: number }>, start = 100_000) {
   let state = freshSenses()
   const looks: Array<{ at: number, reason: string }> = []
   steps.forEach((step, index) => {
@@ -41,6 +41,18 @@ describe('nextLook', () => {
     const looks = run(Array.from({ length: 10 }, (_, index) => ({ sight: { app: 'firefox', title: `Tab ${Math.floor(index / 2)}` } })))
     for (let index = 1; index < looks.length; index++)
       expect(looks[index].at - looks[index - 1].at).toBeGreaterThanOrEqual(MIN_LOOK_GAP_MS)
+  })
+
+  it('looks when the song changes, but not when the music only stops', () => {
+    const looks = run([
+      ...Array.from({ length: 6 }, () => ({ sight: { ...video, song: '' } })),
+      ...Array.from({ length: 5 }, () => ({ sight: { ...video, song: '"Song" by Artist (Spotify)' } })),
+      ...Array.from({ length: 5 }, () => ({ sight: { ...video, song: '' } })),
+    ])
+    expect(looks.map(look => look.reason)).toEqual([
+      expect.stringContaining('switched to firefox'),
+      'The music changed: now playing "Song" by Artist (Spotify).',
+    ])
   })
 
   it('glances while things move, but not at a still screen', () => {

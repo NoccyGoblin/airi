@@ -23,10 +23,11 @@ export function fillEyesPrompt(template: string, name: string, character: string
 }
 
 /** The question that goes with one look. */
-export function eyesQuestion(look: { reason: string, app: string, title: string, time: string, notes: string, lastComment?: string, unanswered: number }) {
+export function eyesQuestion(look: { reason: string, app: string, title: string, nowPlaying?: string, time: string, notes: string, lastComment?: string, unanswered: number }) {
   return [
     `What just happened: ${look.reason}`,
     `App in front: ${look.app}${look.title ? `, window title "${look.title}"` : ''}. Time: ${look.time}.`,
+    ...(look.nowPlaying ? [`Music playing: ${look.nowPlaying}.`] : []),
     `Her last comment: ${look.lastComment ?? 'none yet in this session'}.${look.unanswered ? ` ${look.unanswered} of her comments in a row got no answer from the owner.` : ''}`,
     `Notebook so far: ${look.notes || '(empty, she just started watching)'}`,
     'The image is the owner\'s screen right now.',

@@ -30,3 +30,20 @@ export function readModes(): Partial<Record<FairyMode, boolean>> {
 export async function setMode(name: FairyMode, on: boolean) {
   await modes.get(name)?.set(on)
 }
+
+/** The modes that `gaming` switches together. */
+const GAMING_PARTS: FairyMode[] = ['gameBuddy', 'gameComments', 'smartSpot']
+
+/**
+ * Registers `gaming`, one switch for everything she does around games. It is on while game buddy and smart spot are
+ * on. Returns the function that removes it.
+ */
+export function registerGamingMode() {
+  return registerMode('gaming', {
+    get: () => Boolean(modes.get('gameBuddy')?.get() && modes.get('smartSpot')?.get()),
+    set: async (on) => {
+      for (const part of GAMING_PARTS)
+        await modes.get(part)?.set(on)
+    },
+  })
+}

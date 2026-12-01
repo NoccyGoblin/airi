@@ -33,6 +33,11 @@ describe('her thinking prompt', () => {
     expect(question).toContain('2 of her comments in a row got no answer')
     expect(question).toContain('she just started watching')
   })
+
+  it('tells her which song plays', () => {
+    const question = eyesQuestion({ reason: 'The music changed.', app: 'spotify', title: '', nowPlaying: '"Song" by Artist (Spotify)', time: '20:15', notes: '', unanswered: 0 })
+    expect(question).toContain('Music playing: "Song" by Artist (Spotify).')
+  })
 })
 
 describe('commentGapMs', () => {

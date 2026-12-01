@@ -426,14 +426,15 @@ export const electronCharacterSize = defineInvokeEventa<{ width: number, height:
 export const electronGameBuddy = defineInvokeEventa<{ enabled: boolean, comments: boolean, inMatch: boolean }, { enabled?: boolean, comments?: boolean } | undefined>('eventa:invoke:electron:fairy:game-buddy')
 /** FAIRY: a big moment in the owner's match. The main window lets her comment on it. */
 export const electronGameBuddyNotice = defineEventa<{ text: string }>('eventa:event:electron:fairy:game-buddy:notice')
-/** FAIRY: the owner watches a video, and the main window shows her a screenshot of it as a notice. */
-export const electronWatchTogetherNotice = defineEventa<{ text: string, mimeType: string, data: string }>('eventa:event:electron:fairy:watch-together:notice')
 /** FAIRY: a full-screen app, such as a game, came to the front or left it. The main window then draws fewer frames. */
 export const electronGameFocus = defineEventa<{ active: boolean }>('eventa:event:electron:fairy:game-focus')
 /** FAIRY: turns smart spot on or off, or forgets the spots the owner picked. `apps` names the apps with a picked spot. */
 export const electronSmartSpot = defineInvokeEventa<{ enabled: boolean, apps: string[] }, { enabled?: boolean, forget?: boolean } | undefined>('eventa:invoke:electron:fairy:smart-spot')
-/** FAIRY: the modes that the quick menu switches. */
-export const FAIRY_MODES = ['wander', 'mischief', 'gameBuddy', 'gameComments', 'smartSpot', 'watchTogether', 'liveMode'] as const
+/**
+ * FAIRY: the modes that the quick menu and the phone switch. `gaming` switches game buddy, its spoken comments, and
+ * smart spot together. Her tools can still switch those three alone.
+ */
+export const FAIRY_MODES = ['wander', 'mischief', 'gameBuddy', 'gameComments', 'smartSpot', 'gaming'] as const
 export type FairyMode = typeof FAIRY_MODES[number]
 /** FAIRY: reads the modes, and switches one first when the request names it. */
 export const electronFairyModes = defineInvokeEventa<Partial<Record<FairyMode, boolean>>, { mode: FairyMode, on: boolean } | undefined>('eventa:invoke:electron:fairy:modes')
@@ -503,14 +504,14 @@ export const electronPcCapture = defineInvokeEventa<PcCapture>('eventa:invoke:el
 
 /** FAIRY: turns her senses for live mode on or off. Only the main window calls it, when the owner flips the switch. */
 export const electronLiveModeSetActive = defineInvokeEventa<void, { active: boolean }>('eventa:invoke:electron:fairy:live-mode:set-active')
-/** FAIRY: the quick menu or the phone flipped the live mode switch. The main window keeps the switch. */
-export const electronLiveModeSwitch = defineEventa<{ on: boolean }>('eventa:event:electron:fairy:live-mode:switch')
 /** FAIRY: something happened on the owner's screen, so she takes a look. The screenshot stays in memory only. */
 export interface LiveModeLook extends LookAtScreenResult {
   /** What happened, for example "The owner switched to firefox". */
   reason: string
   app: string
   title: string
+  /** The song that plays, for example `"Song" by Artist (Spotify)`. */
+  nowPlaying?: string
   /** Her thinking prompt from `fairy-data/live-mode-eyes.md`, with `{name}` and `{character}` to fill in. */
   eyesPrompt: string
   /** The model prices from `fairy-data/live-mode.json`, in US dollars per million tokens. */

@@ -17,24 +17,25 @@ import { format } from 'date-fns'
 import { powerMonitor, screen } from 'electron'
 import { number, object, optional, parse, string } from 'valibot'
 
-import { electronLiveModeLook, electronLiveModeSetActive, electronLiveModeSpend, electronLiveModeSwitch } from '../../../../shared/eventa'
+import { electronLiveModeLook, electronLiveModeSetActive, electronLiveModeSpend } from '../../../../shared/eventa'
 import { bubbleSay } from '../activity-bubble'
 import { readFrontWindow } from '../front-window'
 import { setWindowsOutOfCaptures } from '../look-at-screen'
 import { FAIRY_DATA_DIR } from '../memory-files'
-import { registerMode } from '../modes'
 import { isGameMode } from '../mouse-through'
+import { describeSong, readNowPlaying } from '../now-playing'
 import { PowerShellHost } from '../pc-actions/powershell-host'
 import { captureFramesScript, captureJpegScript } from '../screen-capture'
 import { freshSenses, greyFingerprint, isPrivate, nextLook, screenChange } from './senses'
 
 /**
- * FAIRY: live mode in the main process. While the owner has it on, her senses (./senses.ts) watch the screen every two
+ * FAIRY: live mode in the main process. While she runs, her senses (./senses.ts) watch the screen every two
  * seconds for free, and when something happens she takes a real look: a screenshot that goes to the main window, where
  * she thinks about it and decides whether to say something (renderer/bridges/live-mode.ts). Screenshots stay in
  * memory and never go into the chat.
  *
  * - She does not watch during games, while the owner is away, on password managers, or in private browser windows.
+ * - The camera button in the chat window pauses her until the next start.
  * - Each day has a spending limit, `fairy-data/live-mode.json`. At the limit she stops watching until the next day.
  */
 
@@ -48,6 +49,8 @@ const AWAY_SECONDS = 180
 /** The longest side of her real look. Smaller costs fewer tokens and still shows what happens. */
 const LOOK_SIDE = 1024
 const FINGERPRINT = { width: 32, height: 18 }
+/** The song is read on every third beat, about every six seconds. */
+const SONG_EVERY = 3
 
 const settingsSchema = object({
   /** About one euro. */
@@ -84,6 +87,8 @@ export function createLiveModeService(params: { context: ReturnType<typeof creat
   let timer: ReturnType<typeof setTimeout> | undefined
   let stopped = false
   let toldLimit = ''
+  let beats = 0
+  let song = ''
 
   const loaded = (async () => {
     if (existsSync(SETTINGS_FILE))
@@ -135,7 +140,10 @@ export function createLiveModeService(params: { context: ReturnType<typeof creat
     const change = screenChange(lastGrey, grey)
     lastGrey = grey
 
-    const result = nextLook(senses, Date.now(), { app: front.name, title: front.title.slice(0, 200) }, change)
+    const songThisBeat = beats++ % SONG_EVERY === 0 ? describeSong(await readNowPlaying(shell)) : undefined
+    if (songThisBeat !== undefined)
+      song = songThisBeat
+    const result = nextLook(senses, Date.now(), { app: front.name, title: front.title.slice(0, 200), song: songThisBeat }, change)
     senses = result.state
     if (!result.look)
       return
@@ -149,6 +157,7 @@ export function createLiveModeService(params: { context: ReturnType<typeof creat
       title: front.title.slice(0, 200),
       mimeType: 'image/jpeg',
       data,
+      nowPlaying: song || undefined,
       eyesPrompt,
       prices: { input: settings.inputUsdPerMillion, output: settings.outputUsdPerMillion },
     })
@@ -175,7 +184,9 @@ export function createLiveModeService(params: { context: ReturnType<typeof creat
     // Her own windows stay out of every capture while she watches, so they do not flicker on each look.
     setWindowsOutOfCaptures(on)
     log.log(on ? 'live mode on: watching the screen' : 'live mode off')
-    bubbleSay(on ? 'Live mode: I am watching along now.' : 'Live mode off: I stopped watching.', 2500)
+    // A pause from the chat window shows on her. Watching is the normal state, so it starts without a word.
+    if (!on)
+      bubbleSay('I closed my eyes for a bit. The camera button in the chat opens them again.', 3500)
     if (on)
       void loaded.then(loop)
   }
@@ -189,14 +200,7 @@ export function createLiveModeService(params: { context: ReturnType<typeof creat
     return { spentUsd: settings.spentUsd, limitUsd: settings.dailyLimitUsd }
   })
 
-  // The quick menu and the phone flip the switch through the main window, which keeps it.
-  const unregister = registerMode('liveMode', {
-    get: () => active,
-    set: on => params.context.emit(electronLiveModeSwitch, { on }),
-  })
-
   return () => {
-    unregister()
     stopped = true
     clearTimeout(timer)
     shell.stop()

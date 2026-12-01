@@ -58,12 +58,8 @@ docs:
   'modes': '{name}''s modes'
   'mode-wander': Wander around
   'mode-mischief': Mischief
-  'mode-game-buddy': Game buddy
-  'mode-game-comments': Talk during games
-  'mode-smart-spot': Move off game menus
-  'mode-watch-together': Watch videos together
-  'mode-live': Live mode, always watching
   'mode-sprite': Sprite avatar
+  'mode-gaming': Gaming mode
   'microphone-settings': Microphone settings…
   'keep-on-top': Keep on top
   'settings': Settings…

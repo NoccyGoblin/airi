@@ -579,11 +579,7 @@ export const PHONE_PAGE_HTML = /* html */ `<!doctype html>
     ['wander', '🧚', 'Wander around', 'She floats around your screen.'],
     ['mischief', '😈', 'Mischief', 'Small, harmless pranks now and then.'],
     ['sprite', '🖼️', 'Sprite avatar', 'Her pictures instead of the Live2D model.'],
-    ['gameBuddy', '🎮', 'Game buddy', 'Reacts to your League matches.'],
-    ['gameComments', '🗣️', 'Talk during games', 'Spoken comments on big moments.'],
-    ['smartSpot', '🪟', 'Move off game menus', 'Sits where game menus are not.'],
-    ['watchTogether', '📺', 'Watch videos together', 'Reacts to YouTube videos now and then.'],
-    ['liveMode', '👀', 'Live mode', 'Always watches your screen and talks when it feels right.'],
+    ['gaming', '🎮', 'Gaming mode', 'Reacts to your League matches and stays off game menus.'],
   ]
   function switchRow(emoji, title, hint, checked, onChange, disabled) {
     const row = el('label', 'setting')
@@ -610,7 +606,7 @@ export const PHONE_PAGE_HTML = /* html */ `<!doctype html>
     box.innerHTML = ''
     for (const [mode, emoji, title, hint] of MODES) {
       const value = mode === 'sprite' ? data.sprite : data.modes[mode]
-      const off = value === undefined || (mode === 'gameComments' && !data.modes.gameBuddy)
+      const off = value === undefined
       box.appendChild(switchRow(emoji, title, hint, value, async (on, input) => {
         input.disabled = true
         try { renderModes(await api('./api/controls', { mode, on })); toast(title + (on ? ' on' : ' off')) }

@@ -3,17 +3,23 @@ import { defineStore } from 'pinia'
 import { computed } from 'vue'
 
 /**
- * FAIRY: whether live mode is on. While it is on, the character watches the screen and can start talking by herself
- * (see bridges/live-mode.ts). Every window shares the switch through localStorage, and it stays as the owner left it,
- * also after a restart. Only the main window runs live mode.
+ * FAIRY: whether live mode watches now. It is part of her: while she runs, she watches along (see
+ * bridges/live-mode.ts). The camera button in the chat window pauses her until the next start. Every window shares the
+ * pause through localStorage. Only the main window runs live mode.
  */
 export const useLiveModeStore = defineStore('fairy-live-mode', () => {
-  const enabledAt = useLocalStorage('fairy/live-mode/enabled-at', 0)
-  const enabled = computed(() => enabledAt.value > 0)
+  const pausedAt = useLocalStorage('fairy/live-mode/paused-at', 0)
+  const enabled = computed(() => pausedAt.value === 0)
 
   function toggle() {
-    enabledAt.value = enabled.value ? 0 : Date.now()
+    pausedAt.value = enabled.value ? Date.now() : 0
   }
 
-  return { enabled, enabledAt, toggle }
+  /** Ends a pause from an earlier app run, so she watches again after a start. */
+  function resumeAfterRestart(startedAt: number) {
+    if (pausedAt.value > 0 && pausedAt.value < startedAt)
+      pausedAt.value = 0
+  }
+
+  return { enabled, toggle, resumeAfterRestart }
 })

@@ -1,7 +1,7 @@
 /**
  * FAIRY: her senses in live mode. They run on the PC every two seconds and cost nothing: which app is in front, its
- * window title, and how much a tiny grey copy of the screen changed. From that they decide when she takes a real
- * look. Her thinking (renderer/bridges/live-mode.ts) then decides whether she says something.
+ * window title, the song that plays, and how much a tiny grey copy of the screen changed. From that they decide when
+ * she takes a real look. Her thinking (renderer/bridges/live-mode.ts) then decides whether she says something.
  */
 
 /** A real look waits this long after a change, so a page that loads or a quick Alt+Tab settles first. */
@@ -45,6 +45,8 @@ export function screenChange(before: Uint8Array | undefined, after: Uint8Array) 
 export interface SenseState {
   app: string
   title: string
+  /** The song that plays, as `describeSong` gives it, or empty. */
+  song: string
   lastLookAt: number
   /** The summed screen change since the last look. */
   changeSinceLook: number
@@ -53,16 +55,16 @@ export interface SenseState {
 }
 
 export function freshSenses(): SenseState {
-  return { app: '', title: '', lastLookAt: 0, changeSinceLook: 0 }
+  return { app: '', title: '', song: '', lastLookAt: 0, changeSinceLook: 0 }
 }
 
 /**
  * One beat of her senses. Returns the next state, and a reason when she takes a look now.
  *
  * @example
- * nextLook(freshSenses(), 10_000, { app: 'firefox', title: 'News' }, 0) // a pending look, no look yet
+ * nextLook(freshSenses(), 10_000, { app: 'firefox', title: 'News', song: '' }, 0) // a pending look, no look yet
  */
-export function nextLook(state: SenseState, now: number, sight: { app: string, title: string }, change: number): { state: SenseState, look?: string } {
+export function nextLook(state: SenseState, now: number, sight: { app: string, title: string, song?: string }, change: number): { state: SenseState, look?: string } {
   const next: SenseState = { ...state, changeSinceLook: state.changeSinceLook + change }
   if (sight.app !== state.app) {
     next.pending = { reason: `The owner switched to ${sight.app}${sight.title ? ` ("${sight.title}")` : ''}.`, at: now }
@@ -70,11 +72,17 @@ export function nextLook(state: SenseState, now: number, sight: { app: string, t
   else if (sight.title !== state.title && sight.title) {
     next.pending = { reason: `${sight.app} now shows "${sight.title}".`, at: now }
   }
+  else if (sight.song && sight.song !== state.song) {
+    next.pending = { reason: `The music changed: now playing ${sight.song}.`, at: now }
+  }
   else if (change >= BIG_CHANGE && !next.pending) {
     next.pending = { reason: 'The screen changed a lot.', at: now }
   }
   next.app = sight.app
   next.title = sight.title
+  // A beat without a song reading keeps the last one.
+  if (sight.song !== undefined)
+    next.song = sight.song
 
   const canLook = now - state.lastLookAt >= MIN_LOOK_GAP_MS
   let look: string | undefined
