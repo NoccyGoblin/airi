@@ -132,6 +132,27 @@ export const PHONE_PAGE_HTML = /* html */ `<!doctype html>
   #pair { align-items:center; justify-content:center; text-align:center; padding:32px; gap:12px; }
   #pair .avatar { width:84px; height:84px; font-size:38px; }
   #pair p { color:var(--muted); max-width:320px; }
+
+  /* Pop-up: the assistant button and the wake word show a card at the bottom, over the app in front. */
+  #sheet { display:none; }
+  html.sheet, html.sheet body { background:transparent; }
+  html.sheet body > .view, html.sheet nav, html.sheet #toast { display:none !important; }
+  html.sheet #sheet { display:flex; position:fixed; inset:0; flex-direction:column; justify-content:flex-end; background:rgba(0,0,0,.28); animation:fade .2s ease-out; }
+  .sheet-card { margin:0 8px calc(8px + env(safe-area-inset-bottom)); padding:16px 16px 12px; background:rgba(26,22,38,.97); border:1px solid var(--line); border-radius:28px; box-shadow:0 -10px 40px rgba(0,0,0,.45); animation:rise .3s cubic-bezier(.2,.9,.3,1.1); }
+  .sheet-top { display:flex; align-items:center; gap:12px; }
+  .orb { width:52px; height:52px; border-radius:50%; background:var(--grad); display:grid; place-items:center; font-weight:750; font-size:22px; color:#fff; flex:none; box-shadow:0 4px 22px rgba(139,108,246,.45); }
+  #sheet[data-state="listening"] .orb { animation:breathe 1.1s ease-in-out infinite; }
+  #sheet[data-state="thinking"] .orb { animation:think 1.4s ease-in-out infinite; }
+  #sheet[data-state="speaking"] .orb { animation:speak .45s ease-in-out infinite alternate; }
+  .sheet-said { color:var(--muted); font-size:14px; margin-top:12px; max-height:4.4em; overflow:hidden; }
+  .sheet-said:empty, .sheet-reply:empty { display:none; }
+  .sheet-reply { font-size:17px; margin-top:8px; max-height:38vh; overflow-y:auto; white-space:pre-wrap; word-wrap:break-word; }
+  .sheet-actions { display:flex; gap:10px; justify-content:flex-end; align-items:center; margin-top:12px; }
+  @keyframes fade { from { opacity:0 } to { opacity:1 } }
+  @keyframes rise { from { transform:translateY(110%) } to { transform:none } }
+  @keyframes breathe { 0%, 100% { transform:scale(1); box-shadow:0 0 0 0 rgba(228,122,208,.55) } 50% { transform:scale(1.08); box-shadow:0 0 0 14px rgba(228,122,208,0) } }
+  @keyframes think { 0%, 100% { filter:hue-rotate(0deg) } 50% { filter:hue-rotate(60deg); transform:scale(.94) } }
+  @keyframes speak { from { transform:scale(1) } to { transform:scale(1.1) } }
 </style>
 </head>
 <body data-view="chat">
@@ -200,9 +221,28 @@ export const PHONE_PAGE_HTML = /* html */ `<!doctype html>
 </nav>
 <div id="toast"></div>
 
+<div id="sheet" data-state="idle">
+  <div class="sheet-card" id="sheetCard">
+    <div class="sheet-top">
+      <div class="orb letter">A</div>
+      <div class="who"><b class="name">AIRI</b><small id="sheetState">Connecting…</small></div>
+      <button class="icon-btn" id="sheetClose" aria-label="Close">✕</button>
+    </div>
+    <div class="sheet-said" id="sheetSaid"></div>
+    <div class="sheet-reply" id="sheetReply"></div>
+    <div class="sheet-actions">
+      <button class="icon-btn" id="sheetOpen" aria-label="Open the app">↗</button>
+      <button class="round primary" id="sheetMic" aria-label="Talk again">🎤</button>
+    </div>
+  </div>
+</div>
+
 <script>
 (() => {
   const params = new URLSearchParams(location.search)
+  // The phone app's pop-up for the assistant button and the wake word.
+  const sheet = params.get('sheet') === '1'
+  if (sheet) document.documentElement.classList.add('sheet')
   if (params.get('key')) localStorage.setItem('fairy-key', params.get('key'))
   if (params.toString()) history.replaceState(null, '', location.pathname)
   const key = localStorage.getItem('fairy-key') || ''
@@ -317,24 +357,48 @@ export const PHONE_PAGE_HTML = /* html */ `<!doctype html>
   showVoice()
   const player = new Audio()
   function stopTalking() { player.pause(); if (window.speechSynthesis) speechSynthesis.cancel() }
-  function talk(data) {
-    if (!voiceOn) return
-    if (data.speech) { player.src = data.speech; player.play().catch(() => {}); return }
+  /** Speaks a reply. The done callback runs when she stops talking, or at once when she does not talk. */
+  function talk(data, done) {
+    done = done || (() => {})
+    if (!voiceOn) { done(); return }
+    if (data.speech) { player.onended = done; player.src = data.speech; player.play().catch(done); return }
     const words = (data.reply || '').replace(/[\\p{Extended_Pictographic}\\uFE0F\\u200D]/gu, '').trim()
-    if (words && window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance(words))
+    if (!words || !window.speechSynthesis) { done(); return }
+    const utterance = new SpeechSynthesisUtterance(words)
+    utterance.onend = done; utterance.onerror = done
+    speechSynthesis.speak(utterance)
   }
+
+  // -- Pop-up mode: state, text, and closing after a quiet moment --
+  const SHEET_CLOSE_MS = 8000
+  let sheetTimer = 0
+  function sheetState(state, label) {
+    if (!sheet) return
+    clearTimeout(sheetTimer)
+    $('sheet').dataset.state = state
+    $('sheetState').textContent = label
+  }
+  function closeSheet() {
+    stopTalking()
+    if (rec) { rec.chunks = []; stopRec() }
+    if (window.FairyApp && window.FairyApp.closeSheet) window.FairyApp.closeSheet()
+  }
+  function closeSheetLater() { clearTimeout(sheetTimer); sheetTimer = setTimeout(closeSheet, SHEET_CLOSE_MS) }
 
   async function ask(body, onReply) {
     send.disabled = true; mic.disabled = true
     typingEl.classList.add('on'); log.scrollTop = log.scrollHeight
     setStatus(true, 'typing…')
+    sheetState('thinking', 'Thinking…')
     try {
       const data = await api('./api/send', { ...body, speak: voiceOn })
       onReply(data)
       add('assistant', data.reply || '…')
-      talk(data)
+      if (sheet) $('sheetReply').textContent = data.reply || '…'
+      if (sheet && voiceOn) sheetState('speaking', 'Speaking')
+      talk(data, () => { sheetState('idle', 'Tap 🎤 to keep talking'); if (sheet) closeSheetLater() })
       setStatus(true, 'online')
-    } catch (err) { note(err.message); setStatus(false, 'offline') }
+    } catch (err) { note(err.message); setStatus(false, 'offline'); sheetState('idle', err.message); if (sheet) closeSheetLater() }
     finally { typingEl.classList.remove('on'); send.disabled = false; mic.disabled = false }
   }
 
@@ -375,16 +439,19 @@ export const PHONE_PAGE_HTML = /* html */ `<!doctype html>
         for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i]
         const now = Date.now()
         if (Math.sqrt(sum / samples.length) > HANDS_FREE.loud) lastLoud = now
-        if (!lastLoud && now - started > HANDS_FREE.waitMs) { state.chunks = []; toast('I did not hear anything.'); stopRec() }
+        if (!lastLoud && now - started > HANDS_FREE.waitMs) { state.chunks = []; toast('I did not hear anything.'); sheetState('idle', 'I did not hear anything. Tap 🎤 to try again.'); if (sheet) closeSheetLater(); stopRec() }
         else if ((lastLoud && now - lastLoud > HANDS_FREE.quietMs) || now - started > HANDS_FREE.maxMs) stopRec()
       }
       source.connect(proc); proc.connect(ctx.destination)
       state.close = () => { proc.disconnect(); source.disconnect(); stream.getTracks().forEach(t => t.stop()); ctx.close() }
       state.rate = ctx.sampleRate
+      if (sheet) { $('sheetSaid').textContent = ''; $('sheetReply').textContent = '' }
+      sheetState('listening', 'Listening…')
       if (state.stopped) finishRec(state)
     } catch (err) {
       rec = null; mic.classList.remove('on')
       note('The mic did not start: ' + (err.message || err))
+      sheetState('idle', 'The mic did not start.')
     }
   }
   function stopRec() {
@@ -409,14 +476,25 @@ export const PHONE_PAGE_HTML = /* html */ `<!doctype html>
     const bytes = new Uint8Array(pcm.buffer); let bin = ''
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000))
     const bubble = add('user', '🎤 …')
-    ask({ audio: btoa(bin) }, data => { bubble.textContent = data.heard ? '🎤 ' + data.heard : '🎤' })
+    ask({ audio: btoa(bin) }, data => {
+      bubble.textContent = data.heard ? '🎤 ' + data.heard : '🎤'
+      if (sheet) $('sheetSaid').textContent = data.heard ? '“' + data.heard + '”' : ''
+    })
   }
   mic.addEventListener('pointerdown', e => { e.preventDefault(); mic.setPointerCapture(e.pointerId); startRec(false) })
   mic.addEventListener('pointerup', stopRec)
   mic.addEventListener('pointercancel', stopRec)
   mic.addEventListener('contextmenu', e => e.preventDefault())
   // The phone app calls this when the owner presses its assistant button.
-  window.fairyListen = () => { if (key) { show('chat'); toast('Listening…'); startRec(true) } }
+  window.fairyListen = () => { if (key) { show('chat'); if (!sheet) toast('Listening…'); startRec(true) } }
+  if (sheet) {
+    // A tap beside the card closes the pop-up, as with the phone's own assistant.
+    $('sheet').onclick = e => { if (e.target === $('sheet')) closeSheet() }
+    $('sheetCard').onpointerdown = () => clearTimeout(sheetTimer)
+    $('sheetClose').onclick = closeSheet
+    $('sheetMic').onclick = () => startRec(true)
+    $('sheetOpen').onclick = () => { stopTalking(); if (window.FairyApp && window.FairyApp.openApp) window.FairyApp.openApp() }
+  }
 
   // -- Share to her from another app: the phone app passes { text, image }, the home screen app passes the query --
   window.fairyShare = (share) => {
@@ -601,6 +679,7 @@ export const PHONE_PAGE_HTML = /* html */ `<!doctype html>
   // -- Start --
   if (!key) { show('pair'); return }
   show('chat')
+  if (sheet) { loadHistory().then(() => { if ($('sheet').dataset.state === 'idle' && !rec) sheetState('idle', 'Tap 🎤 to talk') }); return }
   loadHistory().then(() => {
     if (shared.length) window.fairyShare({ text: [...new Set(shared)].join('\\n') })
   })

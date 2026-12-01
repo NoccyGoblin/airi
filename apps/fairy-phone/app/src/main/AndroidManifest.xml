@@ -48,6 +48,16 @@
             </intent-filter>
         </activity>
 
+        <!-- The assistant pop-up: a card at the bottom over the app in front. -->
+        <activity
+            android:name=".SheetActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="dev.fairy.companion.sheet"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
         <service
             android:name=".AssistService"
             android:exported="true"

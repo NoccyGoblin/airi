@@ -221,8 +221,7 @@ public class WakeService extends Service implements Runnable {
             assistant.showSession(new Bundle(), 0);
             return;
         }
-        Intent open = new Intent(this, MainActivity.class)
-            .putExtra(MainActivity.EXTRA_LISTEN, true)
+        Intent open = new Intent(this, SheetActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         if (Settings.canDrawOverlays(this)) {
             startActivity(open);
