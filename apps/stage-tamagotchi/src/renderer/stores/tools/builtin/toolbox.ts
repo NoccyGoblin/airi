@@ -55,7 +55,15 @@ export const TOOL_GROUPS = {
     about: 'widgets on the stage, the image journal, mini games with the owner, mischief mode (pranks), game buddy mode (reacting to the owner\'s League matches), smart spot (staying off game menus), and switching between your Live2D model and your sprite avatar',
     tools: ['stage_widgets', 'image_journal', PLAY_GAME_TOOL_NAME, MISCHIEF_MODE_TOOL_NAME, GAME_BUDDY_TOOL_NAME, SMART_SPOT_TOOL_NAME, AVATAR_STYLE_TOOL_NAME],
   },
+  // AIRI's own tools that she rarely needs. Their descriptions are long, so they wait in a group too.
+  extras: {
+    about: 'your wake words, recipes (step lists to reuse or propose), drawing cards, searching icons, and commands for connected modules such as game agents',
+    tools: ['configure_wake_words', 'builtIn_useRecipe', 'builtIn_proposeRecipe', 'builtIn_drawCard', 'builtIn_searchIcons', 'builtIn_emitSparkCommand'],
+  },
 } as const
+
+/** AIRI's tools that she never gets, such as its developer test tool. */
+const NEVER_OFFERED = new Set(['builtIn_debugRandomNumber'])
 
 export type ToolGroup = keyof typeof TOOL_GROUPS
 const GROUP_NAMES = Object.keys(TOOL_GROUPS) as ToolGroup[]
@@ -82,6 +90,8 @@ export function closeToolbox() {
  */
 export function toolsForStep<T extends { function: { name: string } }>(tools: readonly T[], groups: ReadonlySet<ToolGroup> = opened): T[] {
   return tools.filter((candidate) => {
+    if (NEVER_OFFERED.has(candidate.function.name))
+      return false
     const group = GROUP_OF.get(candidate.function.name)
     return !group || groups.has(group)
   })
@@ -92,7 +102,7 @@ const tools: Promise<Tool>[] = [
     name: TOOLBOX_TOOL_NAME,
     description: [
       'Open groups of your tools before you use them. Their tools are ready in your next step of this same message, so open a group and then call its tools.',
-      'Open every group the task needs at once. The groups close when the message ends.',
+      'Open every group the task needs at once. The groups close when the message ends, so open a group again in each message, also for a tool you used before.',
       `Groups: ${GROUP_NAMES.map(group => `${group} (${TOOL_GROUPS[group].about})`).join('; ')}.`,
     ].join(' '),
     execute: async (input: { groups: ToolGroup[] }) => {

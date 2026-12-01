@@ -3,6 +3,7 @@ import type { Tool } from '@xsai/shared-chat'
 
 import { defineInvoke } from '@moeru/eventa'
 import { errorMessageFrom } from '@moeru/std'
+import { useLLM } from '@proj-airi/stage-ui/stores/ai/chat-llm/llm'
 import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
 import { watch } from 'vue'
 
@@ -31,6 +32,9 @@ export function setupToolboxBridge(context: ReturnType<typeof createContext>['co
   })
 
   chat.setStepToolFilter((_sessionId, tools) => toolsForStep(tools).map(withActivity))
+  // AIRI adds its own tools after the step filter, so the toolbox also narrows the final list of each step.
+  const llm = useLLM()
+  llm.setResolvedToolFilter(tools => toolsForStep(tools))
   const stop = watch(() => chat.sending, (sending) => {
     if (sending)
       return
@@ -40,6 +44,7 @@ export function setupToolboxBridge(context: ReturnType<typeof createContext>['co
   return () => {
     stop()
     chat.setStepToolFilter(undefined)
+    llm.setResolvedToolFilter(undefined)
     status(null)
   }
 }
