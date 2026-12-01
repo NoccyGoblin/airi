@@ -28,6 +28,14 @@ export interface LlmStreamOptions extends StreamOptions {
 export const useLLM = defineStore('llm', () => {
   const toolsCompatibility = ref<Map<string, boolean>>(new Map())
   const contentArrayCompatibility = ref<Map<string, boolean>>(new Map())
+  /**
+   * FAIRY: narrows the complete tool list of each chat step, after the built-in, debug, and Spark tools joined it. An
+   * app sets it to keep rarely used tools out of every request. Task tools stay as the task gives them.
+   */
+  let resolvedToolFilter: ((tools: Tool[]) => Tool[]) | undefined
+  function setResolvedToolFilter(filter: ((tools: Tool[]) => Tool[]) | undefined) {
+    resolvedToolFilter = filter
+  }
 
   async function stream(model: string, chatProvider: GenerationProvider, context: Conversation, options?: LlmStreamOptions) {
     // Compatibility belongs to the model that received the failing request.
@@ -41,11 +49,16 @@ export const useLLM = defineStore('llm', () => {
           turnId: correlation.turnId,
         }
       : undefined
-    const resolveTools = async () => taskTools ?? await resolveLlmTools({
-      customTools,
-      describeImage: describeToolImage,
-      attribution,
-    })
+    const resolveTools = async () => {
+      if (taskTools)
+        return taskTools
+      const tools = await resolveLlmTools({
+        customTools,
+        describeImage: describeToolImage,
+        attribution,
+      })
+      return resolvedToolFilter ? resolvedToolFilter(tools) : tools
+    }
     const builtinToolsResolver = resolveTools
     const resolveStep = streamOptions.resolveStep
 
@@ -129,5 +142,6 @@ export const useLLM = defineStore('llm', () => {
   return {
     models,
     stream,
+    setResolvedToolFilter,
   }
 })
