@@ -64,13 +64,20 @@ function showNotice(text) {
 
 const requireFromApp = createRequire(join(appDir, 'package.json'))
 
+function runStep(command, args, cwd) {
+  const child = spawn(command, args, { cwd, stdio: 'inherit', windowsHide: true })
+  return new Promise(resolvePromise => child.on('exit', resolvePromise))
+}
+
 async function build(version) {
   log('the code changed, building the user version')
   showNotice('Lumi got an update and is installing it. She appears in about a minute.')
+  // The app uses the built copies of the shared packages, so a change there needs their build first. Turbo skips the
+  // packages that did not change.
+  if (await runStep('cmd.exe', ['/d', '/s', '/c', 'pnpm run build:packages'], repoDir) !== 0)
+    return false
   const electronVite = join(dirname(requireFromApp.resolve('electron-vite/package.json')), 'bin', 'electron-vite.js')
-  const child = spawn(process.execPath, [electronVite, 'build'], { cwd: appDir, stdio: 'inherit', windowsHide: true })
-  const code = await new Promise(resolvePromise => child.on('exit', resolvePromise))
-  if (code !== 0)
+  if (await runStep(process.execPath, [electronVite, 'build'], appDir) !== 0)
     return false
   writeFileSync(stampFile, JSON.stringify({ version, builtAt: Date.now() }))
   log('build done')
