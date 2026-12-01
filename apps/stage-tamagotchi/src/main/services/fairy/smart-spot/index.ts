@@ -20,7 +20,7 @@ import { boolean, number, object, optional, parse, record, string } from 'valibo
 
 import { electronGameFocus, electronSmartSpot } from '../../../../shared/eventa'
 import { bubbleSay } from '../activity-bubble'
-import { setGamePriority } from '../game-priority'
+import { lowerNewGameProcesses, setGamePriority } from '../game-priority'
 import { windowsKeptOutOfCaptures } from '../look-at-screen'
 import { FAIRY_DATA_DIR } from '../memory-files'
 import { registerMode } from '../modes'
@@ -278,6 +278,7 @@ export function createSmartSpotService(params: { context: ReturnType<typeof crea
       }
       session.away = 0
       await watchForDrag()
+      await lowerNewGameProcesses(shell)
       return
     }
     if (session && ++session.away >= AWAY_POLLS)
