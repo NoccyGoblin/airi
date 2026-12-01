@@ -4,7 +4,8 @@
  * - When the code changed since the last build, it builds again first (about a minute).
  * - It serves the built pages on http://localhost:5173. That is the address of the developer version, so both
  *   versions share the same saved settings, chats, and characters.
- * - It starts Electron with the built main process and stops when Electron quits.
+ * - It starts Electron with the built main process. A quit from her menu stops it. After a crash she starts again,
+ *   unless she crashed several times in a short time.
  *
  * Run it from the repository root: `node apps/stage-tamagotchi/scripts/fairy-user-version.mjs`.
  * The Lumi shortcut runs it through `start-lumi.vbs`.
@@ -28,6 +29,10 @@ const rendererDir = join(outDir, 'bundle', 'renderer')
 const mainFile = join(outDir, 'bundle', 'main', 'index.mjs')
 const stampFile = join(outDir, 'fairy-user-version.json')
 const PORT = 5173
+/** After this many crashes within the window, she stays off. */
+const CRASH_LIMIT = 3
+const CRASH_WINDOW_MS = 10 * 60_000
+const RESTART_DELAY_MS = 3_000
 const RENDERER_URL = `http://localhost:${PORT}/`
 
 function log(message) {
@@ -175,21 +180,40 @@ async function main() {
   log(`serving the built pages on ${RENDERER_URL}`)
 
   const electron = requireFromApp('electron')
-  const child = spawn(electron, ['.'], {
-    cwd: appDir,
-    stdio: 'inherit',
-    env: {
-      ...process.env,
-      ...userEnvironment(['FAIRY_TAVILY_API_KEY']),
-      ELECTRON_RENDERER_URL: RENDERER_URL,
-      NODE_ENV: 'production',
-    },
-  })
-  child.on('exit', (code) => {
-    log(`she quit (exit code ${code})`)
-    server.close()
-    process.exit(code ?? 0)
-  })
+  const env = {
+    ...process.env,
+    ...userEnvironment(['FAIRY_TAVILY_API_KEY']),
+    ELECTRON_RENDERER_URL: RENDERER_URL,
+    NODE_ENV: 'production',
+  }
+  /** The times of her recent crashes. */
+  const crashes = []
+
+  // A quit from her menu ends with exit code 0. Any other end is a crash, and she starts again. Many crashes in a
+  // short time stop that, so a broken build does not loop forever.
+  function startElectron() {
+    const child = spawn(electron, ['.'], { cwd: appDir, stdio: 'inherit', env })
+    child.on('exit', (code, signal) => {
+      if (code === 0) {
+        log('she quit')
+        server.close()
+        process.exit(0)
+      }
+      const now = Date.now()
+      while (crashes.length && now - crashes[0] > CRASH_WINDOW_MS)
+        crashes.shift()
+      if (crashes.length >= CRASH_LIMIT) {
+        log(`she stopped ${CRASH_LIMIT + 1} times in ${CRASH_WINDOW_MS / 60_000} minutes, so she stays off`)
+        showNotice('Lumi stopped working several times. Start her again from the shortcut, and tell Claude if it keeps happening.')
+        server.close()
+        process.exit(code ?? 1)
+      }
+      crashes.push(now)
+      log(`she stopped unexpectedly (exit code ${code}${signal ? `, ${signal}` : ''}), starting her again`)
+      setTimeout(startElectron, RESTART_DELAY_MS)
+    })
+  }
+  startElectron()
 }
 
 main().catch((error) => {
