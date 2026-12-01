@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { ProviderValidationCheck } from '../../../types'
 import { createOpenAICompatibleValidators } from '../../../validators'
 import { defineProvider } from '../../registry'
+import { createNativeMessagesFetch } from './native-messages'
 
 const anthropicConfigSchema = z.object({
   apiKey: z
@@ -31,8 +32,11 @@ function createAnthropic(apiKey: string, baseURL: string = 'https://api.anthropi
     return fetch(input, init)
   }
 
+  // FAIRY: chat goes through the native Messages API for prompt caching. See ./native-messages.ts.
+  const chatFetch = createNativeMessagesFetch({ apiKey, baseURL, fallback: anthropicFetch })
+
   return merge(
-    createChatProvider({ apiKey, fetch: anthropicFetch, baseURL }),
+    createChatProvider({ apiKey, fetch: chatFetch, baseURL }),
     createModelProvider({ apiKey, fetch: anthropicFetch, baseURL }),
   )
 }
