@@ -6,8 +6,10 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
@@ -15,6 +17,7 @@ import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.VibrationEffect;
@@ -72,6 +75,14 @@ public class WakeService extends Service implements Runnable {
     private volatile boolean stopping;
     private Thread thread;
 
+    /** The first unlock of the day brings the morning message. See Morning. */
+    private final BroadcastReceiver unlock = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            Morning.onUnlock(context);
+        }
+    };
+
     public static void start(Context context) {
         context.startForegroundService(new Intent(context, WakeService.class));
     }
@@ -82,6 +93,11 @@ public class WakeService extends Service implements Runnable {
         NotificationManager manager = getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL, "Listening for the wake word", NotificationManager.IMPORTANCE_LOW));
         manager.createNotificationChannel(new NotificationChannel(CHANNEL_WAKE, "Wake word heard", NotificationManager.IMPORTANCE_HIGH));
+        IntentFilter filter = new IntentFilter(Intent.ACTION_USER_PRESENT);
+        if (Build.VERSION.SDK_INT >= 33)
+            registerReceiver(unlock, filter, Context.RECEIVER_EXPORTED);
+        else
+            registerReceiver(unlock, filter);
     }
 
     @Override
@@ -102,6 +118,7 @@ public class WakeService extends Service implements Runnable {
 
     @Override
     public void onDestroy() {
+        unregisterReceiver(unlock);
         stopping = true;
         if (thread != null)
             thread.interrupt();

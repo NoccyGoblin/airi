@@ -13,8 +13,8 @@ android {
         applicationId = "dev.fairy.companion"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
         // Modern Android phones only, so the keyword spotter's native code stays small.
         ndk { abiFilters += "arm64-v8a" }
     }

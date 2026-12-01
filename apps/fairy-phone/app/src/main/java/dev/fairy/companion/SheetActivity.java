@@ -93,6 +93,7 @@ public class SheetActivity extends Activity {
     protected void onResume() {
         super.onResume();
         WakeService.paused = true;
+        Morning.cacheLocation(this);
     }
 
     @Override
@@ -126,6 +127,14 @@ public class SheetActivity extends Activity {
         @JavascriptInterface
         public void openApp() {
             runOnUiThread(() -> SheetActivity.this.openApp(false));
+        }
+
+        @JavascriptInterface
+        public void setName(String name) {
+            if (name == null || name.trim().isEmpty() || name.equals(prefs().getString(LumiWidget.PREF_NAME, "")))
+                return;
+            prefs().edit().putString(LumiWidget.PREF_NAME, name.trim()).apply();
+            LumiWidget.refresh(SheetActivity.this);
         }
 
         @JavascriptInterface

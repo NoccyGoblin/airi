@@ -51,6 +51,7 @@ public class MainActivity extends Activity {
     private static final int PICK_FILE = 1;
     private static final int ASK_MIC = 2;
     private static final int ASK_NOTIFICATIONS = 3;
+    private static final int ASK_LOCATION = 4;
 
     /** Pictures are shrunk to this side, so they upload fast over mobile data. The page does the same. */
     private static final int SHARE_IMAGE_SIDE = 1280;
@@ -257,6 +258,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         WakeService.paused = true;
+        Morning.cacheLocation(this);
     }
 
     @Override
@@ -287,6 +289,32 @@ public class MainActivity extends Activity {
             });
         }
 
+        @JavascriptInterface
+        public boolean morningOn() {
+            return prefs().getBoolean(Morning.PREF_ON, false);
+        }
+
+        /** The morning message. It asks for the rough location, for the weather. */
+        @JavascriptInterface
+        public void setMorning(boolean on) {
+            runOnUiThread(() -> {
+                prefs().edit().putBoolean(Morning.PREF_ON, on).apply();
+                if (on && checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) != PackageManager.PERMISSION_GRANTED)
+                    requestPermissions(new String[] { Manifest.permission.ACCESS_COARSE_LOCATION }, ASK_LOCATION);
+                else
+                    Morning.cacheLocation(MainActivity.this);
+            });
+        }
+
+        /** The page reports the active character's name, for the widget and the morning message. */
+        @JavascriptInterface
+        public void setName(String name) {
+            if (name == null || name.trim().isEmpty() || name.equals(prefs().getString(LumiWidget.PREF_NAME, "")))
+                return;
+            prefs().edit().putString(LumiWidget.PREF_NAME, name.trim()).apply();
+            LumiWidget.refresh(MainActivity.this);
+        }
+
         /** Whether the app is the phone's digital assistant. Only then can the wake word open it from the background. */
         @JavascriptInterface
         public boolean isAssistant() {
@@ -305,6 +333,13 @@ public class MainActivity extends Activity {
                 }
             });
         }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == ASK_LOCATION)
+            Morning.cacheLocation(this);
     }
 
     @Override
