@@ -51,4 +51,10 @@ describe('costUsd', () => {
   it('prices a call per million tokens', () => {
     expect(costUsd({ inputTokens: 2_000, outputTokens: 100 }, { input: 0.1, output: 0.5 })).toBeCloseTo(0.00025)
   })
+
+  it('prices cached tokens at a tenth and cache writes higher', () => {
+    const prices = { input: 0.1, output: 0 }
+    expect(costUsd({ cacheReadTokens: 20_000 }, prices)).toBeCloseTo(0.0002)
+    expect(costUsd({ cacheWrite5mTokens: 1_000, cacheWrite1hTokens: 1_000 }, prices)).toBeCloseTo(0.000325)
+  })
 })

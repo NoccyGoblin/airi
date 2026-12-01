@@ -67,7 +67,17 @@ export function commentGapMs(unanswered: number) {
   return 45_000
 }
 
-/** What a call cost in US dollars, from its token counts and the prices per million tokens. */
-export function costUsd(usage: { inputTokens?: number, outputTokens?: number }, prices: { input: number, output: number }) {
-  return ((usage.inputTokens ?? 0) * prices.input + (usage.outputTokens ?? 0) * prices.output) / 1_000_000
+/** Claude's cache prices as parts of the input price: a read, a five-minute write, and a one-hour write. */
+const CACHE_PRICE = { read: 0.1, write5m: 1.25, write1h: 2 }
+
+/**
+ * What a call cost in US dollars, from its token counts and the prices per million tokens. `inputTokens` are the
+ * tokens at the full price. Cached tokens count at their own, lower or higher, price.
+ */
+export function costUsd(usage: { inputTokens?: number, outputTokens?: number, cacheReadTokens?: number, cacheWrite5mTokens?: number, cacheWrite1hTokens?: number }, prices: { input: number, output: number }) {
+  const input = (usage.inputTokens ?? 0)
+    + (usage.cacheReadTokens ?? 0) * CACHE_PRICE.read
+    + (usage.cacheWrite5mTokens ?? 0) * CACHE_PRICE.write5m
+    + (usage.cacheWrite1hTokens ?? 0) * CACHE_PRICE.write1h
+  return (input * prices.input + (usage.outputTokens ?? 0) * prices.output) / 1_000_000
 }

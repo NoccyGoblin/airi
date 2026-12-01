@@ -6,13 +6,13 @@ import type { EyesVerdict } from './live-mode-eyes'
 
 import { defineInvoke } from '@moeru/eventa'
 import { errorMessageFrom } from '@moeru/std'
+import { onAnthropicUsage, USAGE_TAG_HEADER } from '@proj-airi/provider-inference'
 import { ContextUpdateStrategy } from '@proj-airi/server-sdk'
 import { getChatHistoryItemCopyText } from '@proj-airi/stage-ui/components/scenarios/chat/utils'
 import { useLLM } from '@proj-airi/stage-ui/stores/ai/chat-llm/llm'
 import { useChatStore } from '@proj-airi/stage-ui/stores/chat'
 import { useChatContextStore } from '@proj-airi/stage-ui/stores/chat/context-store'
 import { useChatSessionStore } from '@proj-airi/stage-ui/stores/chat/session-store'
-import { useContextObservabilityStore } from '@proj-airi/stage-ui/stores/devtools/context-observability'
 import { useAiriCardStore } from '@proj-airi/stage-ui/stores/modules/airi-card'
 import { useConsciousnessStore } from '@proj-airi/stage-ui/stores/modules/consciousness'
 import { useProviderStore } from '@proj-airi/stage-ui/stores/providers/provider'
@@ -32,6 +32,8 @@ const CONTEXT_ID = 'fairy:live-mode'
 const EYES_MAX_TOKENS = 500
 /** After the owner or she said something this recently, the two are talking, so she does not start a new topic. */
 const TALKING_MS = 30_000
+/** The label of her own requests, so the daily limit counts them with their real cached token counts. */
+const USAGE_TAG = 'live-mode'
 /** When the provider reports no token counts for a comment, it counts as this many. Her whole card goes along. */
 const COMMENT_TOKENS_GUESS = { inputTokens: 20_000, outputTokens: 200 }
 
@@ -61,6 +63,12 @@ export function setupLiveModeBridge(context: RendererContext) {
   const spend = defineInvoke(context, electronLiveModeSpend)
   let notes = ''
   let thinking = false
+  /** The prices of the last look, from fairy-data/live-mode.json. */
+  let prices: LiveModeLook['prices'] = { input: 0.1, output: 0.5 }
+  /** While she comments, the untagged chat requests are hers. */
+  let commenting = false
+  /** How many token reports her requests got, so a provider without reports falls back to an estimate. */
+  let reports = 0
   /** Her own live mode comments in this app run, newest last. */
   const comments: Array<{ at: number, text: string }> = []
 
@@ -75,7 +83,7 @@ export function setupLiveModeBridge(context: RendererContext) {
     })
   }
 
-  async function pay(usage: { inputTokens?: number, outputTokens?: number }, prices: LiveModeLook['prices']) {
+  async function pay(usage: Parameters<typeof costUsd>[0]) {
     const usd = costUsd(usage, prices)
     if (usd > 0)
       await spend({ usd }).catch(error => console.warn('[live-mode] could not count the cost', errorMessageFrom(error)))
@@ -117,8 +125,10 @@ export function setupLiveModeBridge(context: RendererContext) {
         ],
       },
     ] }
+    const reportsBefore = reports
     await useLLM().stream(consciousness.activeModel, provider, conversation, {
       supportsTools: false,
+      headers: { [USAGE_TAG_HEADER]: USAGE_TAG },
       maxTokens: EYES_MAX_TOKENS,
       abortSignal: AbortSignal.timeout(60_000),
       onUsage: (reported) => {
@@ -129,8 +139,10 @@ export function setupLiveModeBridge(context: RendererContext) {
           reply += event.text
       },
     })
-    // Without reported counts, the image and the prompt count as about 3000 tokens.
-    await pay(usage?.source === 'reported' ? usage : { inputTokens: 3_000, outputTokens: 150 }, look.prices)
+    // The Anthropic provider reports the real counts with the tag. Other providers count at the full price, and
+    // without any counts the image and the prompt count as about 3000 tokens.
+    if (reports === reportsBefore)
+      await pay(usage?.source === 'reported' ? usage : { inputTokens: 3_000, outputTokens: 150 })
     return parseEyes(reply)
   }
 
@@ -139,13 +151,16 @@ export function setupLiveModeBridge(context: RendererContext) {
     const chat = useChatStore()
     const sessions = useChatSessionStore()
     const noticeId = nanoid()
-    const startedAt = Date.now()
+    const reportsBefore = reports
+    commenting = true
     await chat.notifyConversation(sessionId, {
       source: LIVE_MODE_SOURCE,
       text: `Live mode: you decided to say something now. What caught your attention: ${verdict.why} What you have seen so far: ${verdict.notes} The image is the owner's screen right now.`,
       messageId: noticeId,
       attachments: [{ type: 'image', mimeType: look.mimeType, data: look.data }],
-    }, { waitForCompletion: true })
+    }, { waitForCompletion: true }).finally(() => {
+      commenting = false
+    })
     const messages = sessions.sessionMessages[sessionId] ?? []
     const index = messages.findIndex(message => message.id === noticeId)
     const said = index < 0
@@ -154,8 +169,8 @@ export function setupLiveModeBridge(context: RendererContext) {
     await dropNotice(sessionId, noticeId)
     if (said)
       comments.push({ at: Date.now(), text: said })
-    const reported = useContextObservabilityStore().lastPromptProjection?.reportedUsage
-    await pay(reported && reported.capturedAt >= startedAt ? reported : COMMENT_TOKENS_GUESS, look.prices)
+    if (reports === reportsBefore)
+      await pay(COMMENT_TOKENS_GUESS)
   }
 
   async function onLook(look: LiveModeLook) {
@@ -196,9 +211,17 @@ export function setupLiveModeBridge(context: RendererContext) {
     }
   }, { immediate: true })
 
+  const stopUsage = onAnthropicUsage((report) => {
+    if (report.tag !== USAGE_TAG && (!commenting || report.tag))
+      return
+    reports++
+    void pay(report)
+  })
+
   const stopLooks = context.on(electronLiveModeLook, (event) => {
     if (!event.body || thinking || !live.enabled)
       return
+    prices = event.body.prices
     thinking = true
     onLook(event.body)
       .catch(error => console.warn('[live-mode]', errorMessageFrom(error)))
@@ -208,6 +231,7 @@ export function setupLiveModeBridge(context: RendererContext) {
   })
 
   return () => {
+    stopUsage()
     stopWatch()
     stopLooks()
   }
