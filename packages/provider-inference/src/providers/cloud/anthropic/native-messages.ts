@@ -12,8 +12,11 @@ import { errorMessageFrom } from '@moeru/std'
  *
  * Caching:
  * - The system messages before the first conversation message are the stable part, for example the character card.
- *   They get a cache breakpoint, which also covers the tools.
+ *   They get a cache breakpoint with a one-hour life, which also covers the tools. So the first answer after a pause
+ *   of less than an hour still starts fast.
  * - Automatic caching keeps the growing conversation cached from one message to the next.
+ * - Images older than the last few messages leave the request. Each one costs more than a thousand tokens on every
+ *   later message, and the conversation text already says what they showed.
  *
  * A request that Claude rejects as invalid goes once more through the compatible endpoint, so a gap in this
  * translation never stops a chat. Sampling settings such as `temperature` stay out: the API version of the SDK
@@ -63,6 +66,11 @@ export interface ChatRequest {
 /** A reply needs no more room than this unless the request asks for more. */
 const DEFAULT_MAX_TOKENS = 8192
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp'])
+/** Images stay in the request only within this many messages from the end. */
+const KEEP_IMAGES_IN_LAST = 6
+const OLD_IMAGE_NOTE = '(An image from earlier. It is no longer shown, to save space.)'
+/** The request header that tags a request for `onAnthropicUsage`. It is removed before any request goes out. */
+export const USAGE_TAG_HEADER = 'x-airi-usage-tag'
 
 /**
  * Whether a model goes through the native API. Claude 5 models other than Haiku 5.5 think in every answer, and their
@@ -124,6 +132,22 @@ function pushMessage(messages: Anthropic.MessageParam[], role: 'user' | 'assista
     messages.push({ role, content: blocks })
 }
 
+/** Replaces the images of a user message, also inside tool results, with a short note. Only user messages carry images. */
+function withoutImages(message: Anthropic.MessageParam): Anthropic.MessageParam {
+  if (message.role !== 'user' || typeof message.content === 'string')
+    return message
+  return {
+    role: 'user',
+    content: message.content.map((block): Anthropic.ContentBlockParam => {
+      if (block.type === 'image')
+        return { type: 'text', text: OLD_IMAGE_NOTE }
+      if (block.type === 'tool_result' && Array.isArray(block.content))
+        return { ...block, content: block.content.map(part => part.type === 'image' ? { type: 'text' as const, text: OLD_IMAGE_NOTE } : part) }
+      return block
+    }),
+  }
+}
+
 function toolChoice(choice: ChatToolChoice | undefined, parallel: boolean | undefined): Anthropic.ToolChoice | undefined {
   const disable_parallel_tool_use = parallel === false ? true : undefined
   if (choice === 'none')
@@ -169,8 +193,10 @@ export function toMessagesRequest(request: ChatRequest): Anthropic.MessageCreate
   // The API wants the conversation to start with the owner.
   if (messages[0]?.role === 'assistant')
     messages.unshift({ role: 'user', content: '(The conversation starts.)' })
+  for (let index = 0; index < messages.length - KEEP_IMAGES_IN_LAST; index++)
+    messages[index] = withoutImages(messages[index])
   if (stableSystemBlocks > 0)
-    system[stableSystemBlocks - 1] = { ...system[stableSystemBlocks - 1], cache_control: { type: 'ephemeral' } }
+    system[stableSystemBlocks - 1] = { ...system[stableSystemBlocks - 1], cache_control: { type: 'ephemeral', ttl: '1h' } }
 
   const tools = request.tools?.map(({ function: definition }): Anthropic.Tool => {
     const { $schema: _schema, ...schema } = definition.parameters ?? {}
@@ -209,7 +235,52 @@ function finishReason(reason: Anthropic.StopReason | null | undefined) {
 }
 
 /** OpenAI-style usage. The prompt tokens include the cached ones, which `prompt_tokens_details` names. */
-function chatUsage(usage: { input_tokens: number, output_tokens: number, cache_read_input_tokens?: number | null, cache_creation_input_tokens?: number | null }) {
+/** The token counts of one answer. */
+type UsageCounts = Pick<Anthropic.Usage, 'input_tokens' | 'output_tokens' | 'cache_read_input_tokens' | 'cache_creation_input_tokens' | 'cache_creation'>
+
+/** What one native request cost in tokens, for callers that count money, such as a daily limit. */
+export interface AnthropicUsageReport {
+  /** The `USAGE_TAG_HEADER` value of the request, if it had one. */
+  tag?: string
+  model: string
+  /** Tokens at the full input price. */
+  inputTokens: number
+  /** Tokens read from the cache, at about a tenth of the input price. */
+  cacheReadTokens: number
+  /** Tokens written to the five-minute cache, at 1.25 times the input price. */
+  cacheWrite5mTokens: number
+  /** Tokens written to the one-hour cache, at twice the input price. */
+  cacheWrite1hTokens: number
+  outputTokens: number
+}
+
+const usageListeners = new Set<(report: AnthropicUsageReport) => void>()
+
+/** Calls `listener` after each native request with its token counts. Returns the function that stops it. */
+export function onAnthropicUsage(listener: (report: AnthropicUsageReport) => void) {
+  usageListeners.add(listener)
+  return () => {
+    usageListeners.delete(listener)
+  }
+}
+
+function reportUsage(model: string, tag: string | undefined, usage: UsageCounts) {
+  const written = usage.cache_creation_input_tokens ?? 0
+  const hour = usage.cache_creation?.ephemeral_1h_input_tokens ?? 0
+  const report: AnthropicUsageReport = {
+    tag,
+    model,
+    inputTokens: usage.input_tokens,
+    cacheReadTokens: usage.cache_read_input_tokens ?? 0,
+    cacheWrite5mTokens: usage.cache_creation ? usage.cache_creation.ephemeral_5m_input_tokens : written,
+    cacheWrite1hTokens: hour,
+    outputTokens: usage.output_tokens,
+  }
+  for (const listener of usageListeners)
+    listener(report)
+}
+
+function chatUsage(usage: UsageCounts) {
   const cached = usage.cache_read_input_tokens ?? 0
   const prompt = usage.input_tokens + cached + (usage.cache_creation_input_tokens ?? 0)
   return {
@@ -222,13 +293,13 @@ function chatUsage(usage: { input_tokens: number, output_tokens: number, cache_r
 }
 
 /** Streams native events as OpenAI chat completion chunks, ending with `[DONE]`. */
-export function chunkStream(events: AsyncIterable<Anthropic.RawMessageStreamEvent>, model: string): ReadableStream<Uint8Array> {
+export function chunkStream(events: AsyncIterable<Anthropic.RawMessageStreamEvent>, model: string, onDone?: (usage: UsageCounts) => void): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder()
   return new ReadableStream({
     async start(controller) {
       let id = ''
       const created = Math.floor(Date.now() / 1000)
-      let usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 as number | null, cache_creation_input_tokens: 0 as number | null }
+      let usage: UsageCounts = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, cache_creation: null }
       let stopReason: Anthropic.StopReason | null = null
       /** Which tool call each tool_use block is, by block index. */
       const toolIndex = new Map<number, number>()
@@ -240,7 +311,8 @@ export function chunkStream(events: AsyncIterable<Anthropic.RawMessageStreamEven
         for await (const event of events) {
           if (event.type === 'message_start') {
             id = event.message.id
-            usage = { ...event.message.usage }
+            const { input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens, cache_creation } = event.message.usage
+            usage = { input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens, cache_creation }
             delta({ role: 'assistant', content: '' })
           }
           else if (event.type === 'content_block_start' && event.content_block.type === 'tool_use') {
@@ -260,6 +332,7 @@ export function chunkStream(events: AsyncIterable<Anthropic.RawMessageStreamEven
           }
         }
         send([{ index: 0, delta: {}, finish_reason: finishReason(stopReason) }], { usage: chatUsage(usage) })
+        onDone?.(usage)
         controller.enqueue(encoder.encode('data: [DONE]\n\n'))
         controller.close()
       }
@@ -284,6 +357,24 @@ export function toChatCompletion(message: Anthropic.Message) {
   }
 }
 
+function headerOf(headers: HeadersInit | undefined, name: string) {
+  if (!headers)
+    return undefined
+  if (headers instanceof Headers)
+    return headers.get(name) ?? undefined
+  const entries = Array.isArray(headers) ? headers : Object.entries(headers)
+  return entries.find(([key]) => key.toLowerCase() === name)?.[1]
+}
+
+/** The request options without the usage tag, so the tag never goes out. */
+function withoutUsageTag(init: RequestInit | undefined): RequestInit | undefined {
+  if (!init?.headers)
+    return init
+  const headers = new Headers(init.headers)
+  headers.delete(USAGE_TAG_HEADER)
+  return { ...init, headers }
+}
+
 function urlOf(input: RequestInfo | URL) {
   return typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
 }
@@ -303,23 +394,26 @@ export function createNativeMessagesFetch(options: { apiKey: string, baseURL: st
 
   return async (input, init) => {
     if (!urlOf(input).endsWith('chat/completions') || init?.method !== 'POST' || typeof init.body !== 'string')
-      return options.fallback(input, init)
+      return options.fallback(input, withoutUsageTag(init))
     const request = JSON.parse(init.body) as ChatRequest
     if (!usesNativeApi(request.model))
-      return options.fallback(input, init)
+      return options.fallback(input, withoutUsageTag(init))
     const params = toMessagesRequest(request)
     const signal = init.signal ?? undefined
+    const tag = headerOf(init.headers, USAGE_TAG_HEADER)
     try {
       if (request.stream) {
         const events = await client.messages.create({ ...params, stream: true }, { signal })
-        return new Response(chunkStream(events, request.model), { headers: { 'Content-Type': 'text/event-stream' } })
+        return new Response(chunkStream(events, request.model, usage => reportUsage(request.model, tag, usage)), { headers: { 'Content-Type': 'text/event-stream' } })
       }
-      return Response.json(toChatCompletion(await client.messages.create(params, { signal })))
+      const message = await client.messages.create(params, { signal })
+      reportUsage(request.model, tag, message.usage)
+      return Response.json(toChatCompletion(message))
     }
     catch (error) {
       if (error instanceof Anthropic.BadRequestError) {
         console.warn('[anthropic] the native request was rejected, using the compatible endpoint:', errorMessageFrom(error))
-        return options.fallback(input, init)
+        return options.fallback(input, withoutUsageTag(init))
       }
       if (error instanceof Anthropic.APIError)
         return Response.json({ error: { message: error.message } }, { status: error.status ?? 500 })

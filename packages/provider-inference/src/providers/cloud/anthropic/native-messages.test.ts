@@ -25,7 +25,7 @@ describe('toMessagesRequest', () => {
     })
     expect(params.system).toEqual([
       { type: 'text', text: 'You are Lumi.' },
-      { type: 'text', text: 'Your memories.', cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: 'Your memories.', cache_control: { type: 'ephemeral', ttl: '1h' } },
       { type: 'text', text: 'Late note.' },
     ])
     expect(params.cache_control).toEqual({ type: 'ephemeral' })
@@ -62,6 +62,18 @@ describe('toMessagesRequest', () => {
     ])
   })
 
+  it('drops images older than the last few messages', () => {
+    const image = { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,AAAA' } }
+    const turns = Array.from({ length: 4 }, (_, index) => [
+      { role: 'user' as const, content: [{ type: 'text', text: `Look ${index}` }, image] },
+      { role: 'assistant' as const, content: `Nice ${index}` },
+    ]).flat()
+    const params = toMessagesRequest({ model: 'claude-haiku-5-5', messages: turns })
+    const images = params.messages.map(message => Array.isArray(message.content) && message.content.some(block => block.type === 'image'))
+    expect(images).toEqual([false, false, true, false, true, false, true, false])
+    expect(params.messages[0].content).toEqual([{ type: 'text', text: 'Look 0' }, { type: 'text', text: '(An image from earlier. It is no longer shown, to save space.)' }])
+  })
+
   it('starts with the owner', () => {
     const params = toMessagesRequest({ model: 'claude-haiku-5-5', messages: [{ role: 'assistant', content: 'Hello!' }] })
     expect(params.messages[0]).toEqual({ role: 'user', content: '(The conversation starts.)' })
@@ -81,7 +93,11 @@ describe('chunkStream', () => {
   }
 
   it('streams text, tool calls, the finish reason, and usage as OpenAI chunks', async () => {
-    const text = await new Response(chunkStream(events(), 'claude-haiku-5-5')).text()
+    let reported: unknown
+    const text = await new Response(chunkStream(events(), 'claude-haiku-5-5', (usage) => {
+      reported = usage
+    })).text()
+    expect(reported).toMatchObject({ input_tokens: 10, cache_read_input_tokens: 900, output_tokens: 20 })
     const chunks = text.split('\n\n').filter(Boolean).map(line => line.replace(/^data: /, ''))
     expect(chunks.at(-1)).toBe('[DONE]')
     const data = chunks.slice(0, -1).map(chunk => JSON.parse(chunk))

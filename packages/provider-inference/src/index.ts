@@ -18,6 +18,8 @@ export function listProviders() {
 
 export { portableProviderDefinitions }
 export * from './generation'
+export { onAnthropicUsage, USAGE_TAG_HEADER } from './providers/cloud/anthropic/native-messages'
+export type { AnthropicUsageReport } from './providers/cloud/anthropic/native-messages'
 export { createWebSpeechAPIProvider, streamWebSpeechAPITranscription } from './providers/local/browser-web-speech-api'
 export { createSherpawTranscriptionDefinition, executeSherpawStream, SHERPAW_TRANSCRIPTION_PROVIDER_ID } from './providers/local/sherpaw-transcription'
 export type { SherpawModelResource, SherpawTranscriptionHost } from './providers/local/sherpaw-transcription'
