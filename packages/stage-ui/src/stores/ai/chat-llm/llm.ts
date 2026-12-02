@@ -1,6 +1,6 @@
 import type { Conversation, StreamOptions } from '@proj-airi/core-agent'
 import type { GenerationProvider } from '@proj-airi/provider-inference'
-import type { Tool } from '@xsai/shared-chat'
+import type { PreToolCall, Tool } from '@xsai/shared-chat'
 
 import type { DescribeToolImage } from './tool-images'
 
@@ -36,6 +36,14 @@ export const useLLM = defineStore('llm', () => {
   function setResolvedToolFilter(filter: ((tools: Tool[]) => Tool[]) | undefined) {
     resolvedToolFilter = filter
   }
+  /**
+   * FAIRY: runs before each tool call of a chat step. An app sets it to answer a call of a tool that the step does not
+   * offer, for example a tool that the app keeps out of the request. Task tools run without it.
+   */
+  let chatPreToolCall: PreToolCall | undefined
+  function setPreToolCall(hook: PreToolCall | undefined) {
+    chatPreToolCall = hook
+  }
 
   async function stream(model: string, chatProvider: GenerationProvider, context: Conversation, options?: LlmStreamOptions) {
     // Compatibility belongs to the model that received the failing request.
@@ -69,6 +77,7 @@ export const useLLM = defineStore('llm', () => {
       options: {
         ...streamOptions,
         ...(taskTools ? { providerTools: false } : {}),
+        preToolCall: streamOptions.preToolCall ?? (taskTools ? undefined : chatPreToolCall),
         // Core uses only the tools of a resolved step, so each step carries the complete tool list.
         resolveStep: resolveStep
           ? async () => {
@@ -143,5 +152,6 @@ export const useLLM = defineStore('llm', () => {
     models,
     stream,
     setResolvedToolFilter,
+    setPreToolCall,
   }
 })

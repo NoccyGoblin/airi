@@ -1,5 +1,5 @@
 import type { GenerationProvider, GenerationRequest } from '@proj-airi/provider-inference'
-import type { CommonContentPart, CompletionToolCall, Tool, ToolChoice } from '@xsai/shared-chat'
+import type { CommonContentPart, CompletionToolCall, PreToolCall, Tool, ToolChoice } from '@xsai/shared-chat'
 
 import type { ContextBudget, ContextBudgetLimits } from '../messages/context-budget'
 import type { AssistantTurn, Conversation } from '../messages/types'
@@ -38,6 +38,11 @@ export interface StreamOptions {
    * @default 30
    */
   maxSteps?: number
+  /**
+   * Runs before each tool call. It can return a result in place of the call, for example for a tool that the
+   * current step does not offer. The tool then does not run.
+   */
+  preToolCall?: PreToolCall
   /**
    * Adapts the conversation to the provider request that the runtime resolved.
    *

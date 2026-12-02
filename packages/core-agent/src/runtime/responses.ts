@@ -313,6 +313,7 @@ export function streamResponses(input: {
     tools: input.webSearch ? [...(input.tools ?? []), { type: 'web_search' }] : input.tools,
     // A configured budget stops only after the current model step settles all tool calls.
     stopWhen: not(hasToolCall()),
+    preToolCall: input.options?.preToolCall,
     onEvent: async (event) => {
       const mapped = toAiriStreamEvent(event)
       if (mapped)

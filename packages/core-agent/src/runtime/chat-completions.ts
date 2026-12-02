@@ -148,6 +148,7 @@ export function streamChatCompletions(input: {
     streamOptions: { includeUsage: true },
     // A configured budget stops only after the current model step settles all tool calls.
     stopWhen: not(hasToolCall()),
+    preToolCall: input.options?.preToolCall,
     tools: input.tools,
     onEvent: async (event) => {
       const mapped = toAiriStreamEvent(event)

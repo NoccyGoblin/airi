@@ -348,3 +348,32 @@ describe('transient provider failures (Issue #2660)', () => {
     expect(fetch).toHaveBeenCalledOnce()
   })
 })
+
+it('lets preToolCall answer a call of a tool that the step does not offer', async () => {
+  const requests: Array<{ messages: Array<{ role: string, content?: unknown, tool_call_id?: string }> }> = []
+  const fetch: typeof globalThis.fetch = async (_url, init) => {
+    requests.push(JSON.parse(String(init?.body)))
+    const chunk = requests.length === 1
+      ? { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'hidden-1', type: 'function', function: { name: 'hidden', arguments: '{}' } }] }, finish_reason: 'tool_calls' }] }
+      : { choices: [{ index: 0, delta: { content: 'Done.' }, finish_reason: 'stop' }] }
+    return new Response(`data: ${JSON.stringify(chunk)}
+
+data: [DONE]
+
+`, { headers: { 'Content-Type': 'text/event-stream' } })
+  }
+  const preToolCall = vi.fn((call: { args: unknown, toolCallId: string, toolName: string }) =>
+    call.toolName === 'hidden' ? { ...call, result: 'Open its group first.' } : undefined)
+  await streamFrom({
+    model: 'test',
+    chatProvider: { generation: model => ({ protocol: 'chat-completions', config: { model, baseURL: 'https://chat.test/v1/', fetch } }) },
+    conversation: { turns: [] },
+    options: {
+      tools: [{ type: 'function', function: { name: 'visible', parameters: { type: 'object', properties: {} } }, execute: () => 'visible' }],
+      preToolCall,
+    },
+  })
+  expect(preToolCall).toHaveBeenCalledOnce()
+  expect(requests).toHaveLength(2)
+  expect(requests[1].messages.find(message => message.role === 'tool')).toMatchObject({ tool_call_id: 'hidden-1', content: 'Open its group first.' })
+})
