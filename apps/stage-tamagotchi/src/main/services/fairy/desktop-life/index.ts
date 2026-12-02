@@ -10,7 +10,7 @@ import { defineInvokeHandler } from '@moeru/eventa'
 import { errorMessageFrom } from '@moeru/std'
 import { app, powerMonitor, screen } from 'electron'
 
-import { electronActiveCharacter, electronAvatarState } from '../../../../shared/eventa'
+import { electronActiveCharacter, electronAvatarState, electronMicOffReminder } from '../../../../shared/eventa'
 import { bubbleSay } from '../activity-bubble'
 import { isGameMode } from '../mouse-through'
 import { PowerShellHost } from '../pc-actions/powershell-host'
@@ -46,6 +46,8 @@ const SLEEP_LINE_EVERY_MS = 20_000
 /** Late at night she dozes off for a moment, at a random time in this range after the last time. */
 const DOZE_EVERY_MS = [20 * 60_000, 40 * 60_000] as const
 const DOZE_MS = 6_000
+/** The reminder that her microphone is off stays this long, so the owner can read it. */
+const MIC_OFF_LINE_MS = 8_000
 /** At most one bounce line in this time, so a corner does not spam the bubble. */
 const BOUNCE_LINE_GAP_MS = 1_500
 const METER_EVERY_MS = 400
@@ -78,6 +80,10 @@ export function createDesktopLifeService(params: { context: ReturnType<typeof cr
   let dance: { center: { x: number, y: number }, timer: ReturnType<typeof setInterval>, startedAt: number } | undefined
 
   defineInvokeHandler(params.context, electronActiveCharacter, ({ name }) => setActiveCharacter(name))
+  defineInvokeHandler(params.context, electronMicOffReminder, () => {
+    log.log('she started with the microphone switch off, so she says that she cannot hear')
+    say('micOff', MIC_OFF_LINE_MS)
+  })
 
   function sendState(state: AvatarState) {
     params.context.emit(electronAvatarState, { state })

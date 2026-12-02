@@ -77,6 +77,7 @@ import { setupGameModeBridge } from './bridges/game-mode'
 import { setupHiddenContextBridge } from './bridges/hidden-context'
 import { initializeIOTraceHubBridge } from './bridges/io-trace-hub'
 import { setupLiveModeBridge } from './bridges/live-mode'
+import { setupMicReminderBridge } from './bridges/mic-reminder'
 import { setupMidJobBridge } from './bridges/mid-job'
 import { setupMiniGamesBridge } from './bridges/mini-games'
 import { setupPhoneChatBridge } from './bridges/phone-chat'
@@ -350,6 +351,8 @@ function createFullStageRuntime() {
   setupGameBuddyBridge(context.value)
   // FAIRY: hidden notes from the main process, such as her sleepy mood late at night and her song diary.
   setupHiddenContextBridge(context.value)
+  // FAIRY: she says when she starts with her microphone switch off.
+  setupMicReminderBridge(context.value)
   // FAIRY: she draws fewer frames while a full-screen game is in front.
   setupGameModeBridge(context.value)
 

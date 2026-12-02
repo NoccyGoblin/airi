@@ -42,6 +42,7 @@ const reactionsSchema = object({
   doze: lines,
   dozeWake: lines,
   sleepyMood: lines,
+  micOff: lines,
 })
 export type Reactions = Record<keyof typeof reactionsSchema.entries, string[]>
 export type ReactionKind = keyof Reactions
@@ -75,6 +76,8 @@ const FIRST_REACTIONS: Reactions = {
   dozeWake: ['Huh?! I\'m awake! I\'m awake!', '*yawn* It\'s getting late, you know…'],
   // Not a bubble line: it goes along with her messages late at night, so her answers get sleepy.
   sleepyMood: ['It is late at night, and {name} is getting sleepy. She yawns now and then, her answers get a bit drowsy, and she can gently suggest that the owner goes to bed soon.'],
+  // The bubble shows one short line, so these stay short.
+  micOff: ['My ears are off 🙉 Click the mic!', 'Mic\'s off, I can\'t hear you 🙉'],
 }
 
 /** The character on the stage now, as the main window last said. */

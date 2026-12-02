@@ -448,6 +448,9 @@ export const electronMischief = defineInvokeEventa<{ enabled: boolean, played?: 
 /** FAIRY: puts a sticky note on the owner's screen. `by` signs it with the character's name. */
 export const electronStickyNote = defineInvokeEventa<{ count: number }, { text: string, by: string }>('eventa:invoke:electron:fairy:sticky-note')
 
+/** FAIRY: at the start, the microphone switch is off. She says in her bubble that she cannot hear the owner. */
+export const electronMicOffReminder = defineInvokeEventa<void, void>('eventa:invoke:electron:fairy:mic-off-reminder')
+
 /** FAIRY: the few words in the bubble next to the character about what she does now. An empty text hides it. */
 export const electronActivityStatus = defineInvokeEventa<void, { text: string | null }>('eventa:invoke:electron:fairy:activity-status')
 
