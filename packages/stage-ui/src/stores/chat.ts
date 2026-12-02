@@ -729,6 +729,17 @@ export const useChatStore = defineStore('chat', () => {
     ]
   }
 
+  /**
+   * FAIRY: the host can add content to each request of a session that is never stored in the chat, for example a
+   * fresh screenshot that lets the character see the owner's screen when the owner writes. It runs before every
+   * model step, so it must give the same result for the same turn.
+   */
+  type RequestAugmenter = (sessionId: string, conversation: Conversation) => Promise<Conversation>
+  let requestAugmenter: RequestAugmenter | undefined
+  function setRequestAugmenter(augmenter: RequestAugmenter | undefined) {
+    requestAugmenter = augmenter
+  }
+
   async function streamWithStageAdapters(
     model: string,
     chatProvider: GenerationProvider,
@@ -997,9 +1008,10 @@ export const useChatStore = defineStore('chat', () => {
             : target.providerId && await supportsAudioInput(target.providerId, target.model, target.request)
               ? conversation
               : await prepareTextOnlyAudioContext(conversation)
-          const projected = projectMcpCatalogHistory(mediaProjected)
+          const catalogProjected = projectMcpCatalogHistory(mediaProjected)
           if (!sessionId)
-            return projected
+            return catalogProjected
+          const projected = requestAugmenter ? await requestAugmenter(sessionId, catalogProjected) : catalogProjected
           let compact = conversationCompacts.get(sessionId)
           if (!compact) {
             compact = new ConversationCompact({ ...compactBudget, onEvent: event => console.info('[chat:compact]', JSON.stringify({ sessionId, ...event })) })
@@ -1918,6 +1930,7 @@ export const useChatStore = defineStore('chat', () => {
     submit,
     setMidTurnSteer,
     setStepToolFilter,
+    setRequestAugmenter,
     settleAudioTranscript,
     cancelTurn,
     receiveInterruption,
