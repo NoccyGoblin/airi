@@ -56,6 +56,7 @@ import { useAuthStore } from './auth'
 import { createMinecraftContext, createUserAccountContext } from './chat/context-providers'
 import { useChatContextStore } from './chat/context-store'
 import { describeChatImages, replaceToolResultImages } from './chat/image-projection'
+import { withoutOwnerOnlyContexts } from './chat/owner-only-context'
 import { composeRecipeSpacePrompt, composeSystemPrompt } from './chat/prompt-recipe'
 import { staysLocal } from './chat/session-locality'
 import { useChatSessionStore } from './chat/session-store'
@@ -1011,7 +1012,9 @@ export const useChatStore = defineStore('chat', () => {
           const catalogProjected = projectMcpCatalogHistory(mediaProjected)
           if (!sessionId)
             return catalogProjected
-          const projected = requestAugmenter ? await requestAugmenter(sessionId, catalogProjected) : catalogProjected
+          // FAIRY: a session that answers other people never gets the private context of the owner.
+          const scoped = isOwnerSession(sessionId) ? catalogProjected : withoutOwnerOnlyContexts(catalogProjected, chatContext.isOwnerOnlySource)
+          const projected = requestAugmenter ? await requestAugmenter(sessionId, scoped) : scoped
           let compact = conversationCompacts.get(sessionId)
           if (!compact) {
             compact = new ConversationCompact({ ...compactBudget, onEvent: event => console.info('[chat:compact]', JSON.stringify({ sessionId, ...event })) })

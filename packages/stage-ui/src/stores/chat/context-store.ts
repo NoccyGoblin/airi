@@ -33,25 +33,39 @@ export const useChatContextStore = defineStore('chat-context', () => {
   const contextHistoryMirror = ref<ContextHistoryEntry[]>([])
   const activeContexts = readonly(activeContextsMirror)
   const contextHistory = readonly(contextHistoryMirror)
+  /** FAIRY: sources that tell private things about the owner. A session that answers other people never gets them. */
+  const ownerOnlySources = new Set<string>()
 
   function syncRegistrySnapshot() {
     activeContextsMirror.value = registry.activeContexts()
     contextHistoryMirror.value = registry.contextHistory()
   }
 
-  function ingestContextMessage(envelope: ContextMessage): ContextIngestResult | undefined {
+  /** With `ownerOnly`, the source of the message goes only to the owner's own sessions. The newest message decides. */
+  function ingestContextMessage(envelope: ContextMessage, options: { ownerOnly?: boolean } = {}): ContextIngestResult | undefined {
+    const sourceKey = getEventSourceKey(envelope)
+    if (options.ownerOnly)
+      ownerOnlySources.add(sourceKey)
+    else
+      ownerOnlySources.delete(sourceKey)
     const result = registry.ingest(toRaw(envelope))
     syncRegistrySnapshot()
     return result
   }
 
+  function isOwnerOnlySource(sourceKey: string) {
+    return ownerOnlySources.has(sourceKey)
+  }
+
   function resetContexts() {
     registry.reset()
+    ownerOnlySources.clear()
     syncRegistrySnapshot()
   }
 
   /** Removes the observations of one writer, for example a module that left. */
   function removeContextWriter(sourceKey: string) {
+    ownerOnlySources.delete(sourceKey)
     const removed = registry.removeWriter(sourceKey)
     if (removed)
       syncRegistrySnapshot()
@@ -77,6 +91,7 @@ export const useChatContextStore = defineStore('chat-context', () => {
 
   return {
     ingestContextMessage,
+    isOwnerOnlySource,
     resetContexts,
     removeContextWriter,
     getContextsSnapshot,

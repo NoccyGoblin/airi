@@ -116,6 +116,7 @@ vi.mock('./chat/context-store', () => ({
     dispose: vi.fn(),
     ingestContextMessage: ingestContextMessageMock,
     getContextsSnapshot: getContextsSnapshotMock,
+    isOwnerOnlySource: () => false,
   }),
 }))
 
