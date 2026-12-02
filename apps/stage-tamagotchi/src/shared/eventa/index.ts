@@ -205,6 +205,11 @@ export interface LookAtScreenResult {
   data: string
 }
 export const electronLookAtScreen = defineInvokeEventa<LookAtScreenResult>('eventa:invoke:electron:fairy:look-at-screen')
+/**
+ * FAIRY: the live mode screenshot for a message of the owner. It is null while an app that live mode skips is in front,
+ * such as a password manager or Discord. Visible windows of the skipped apps are black.
+ */
+export const electronLiveModeScreenshot = defineInvokeEventa<LookAtScreenResult | null>('eventa:invoke:electron:fairy:live-mode-screenshot')
 
 /** FAIRY: a compact view of the running League match from Riot's local Live Client Data API. */
 export const electronLeagueLiveGame = defineInvokeEventa<unknown>('eventa:invoke:electron:fairy:league-live-game')

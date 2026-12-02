@@ -40,6 +40,17 @@ export function isPrivate(front: { name: string, title: string }) {
   return PRIVATE_APPS.has(front.name.toLowerCase()) || PRIVATE_TITLE.test(front.title)
 }
 
+/**
+ * Whether the owner told live mode to skip this app. Names are process names in any case, with or without ".exe".
+ *
+ * @example
+ * isIgnoredApp('Discord', ['discord']) // => true
+ */
+export function isIgnoredApp(name: string, ignored: readonly string[]) {
+  const app = name.toLowerCase()
+  return ignored.some(entry => entry.trim().toLowerCase().replace(/\.exe$/, '') === app)
+}
+
 /** A tiny grey copy of a BGRA screenshot. */
 export function greyFingerprint(bgra: Uint8Array) {
   const grey = new Uint8Array(Math.floor(bgra.length / 4))

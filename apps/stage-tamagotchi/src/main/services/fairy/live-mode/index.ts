@@ -15,18 +15,18 @@ import { defineInvokeHandler } from '@moeru/eventa'
 import { errorMessageFrom } from '@moeru/std'
 import { format } from 'date-fns'
 import { powerMonitor, screen } from 'electron'
-import { number, object, optional, parse, string } from 'valibot'
+import { array, number, object, optional, parse, string } from 'valibot'
 
-import { electronLiveModeLook, electronLiveModeSetActive, electronLiveModeSpend } from '../../../../shared/eventa'
+import { electronLiveModeLook, electronLiveModeScreenshot, electronLiveModeSetActive, electronLiveModeSpend } from '../../../../shared/eventa'
 import { bubbleSay } from '../activity-bubble'
 import { readFrontWindow } from '../front-window'
-import { setWindowsOutOfCaptures } from '../look-at-screen'
+import { captureWithoutAiri, setWindowsOutOfCaptures } from '../look-at-screen'
 import { FAIRY_DATA_DIR } from '../memory-files'
 import { isGameMode } from '../mouse-through'
 import { describeSong, readNowPlaying } from '../now-playing'
 import { PowerShellHost } from '../pc-actions/powershell-host'
 import { captureFramesScript, captureJpegScript } from '../screen-capture'
-import { DEFAULT_STUCK, freshSenses, greyFingerprint, isPrivate, nextLook, screenChange } from './senses'
+import { DEFAULT_STUCK, freshSenses, greyFingerprint, isIgnoredApp, isPrivate, nextLook, screenChange } from './senses'
 
 /**
  * FAIRY: live mode in the main process. While she runs, her senses (./senses.ts) watch the screen every two
@@ -35,6 +35,8 @@ import { DEFAULT_STUCK, freshSenses, greyFingerprint, isPrivate, nextLook, scree
  * memory and never go into the chat.
  *
  * - She does not watch during games, while the owner is away, on password managers, or in private browser windows.
+ * - She never sees the apps in `ignoredApps` of `fairy-data/live-mode.json`, Discord by default. In front she does not
+ *   look, and elsewhere on the screen their windows are black.
  * - A still screen gets no look, except when the owner stays on one window for long. Then she looks to see whether
  *   they are stuck.
  * - The camera button in the chat window pauses her until the next start.
@@ -67,6 +69,8 @@ const settingsSchema = object({
   stuckStillMinutes: optional(number(), DEFAULT_STUCK.stillMs / 60_000),
   /** The least time between two such looks. */
   stuckRepeatMinutes: optional(number(), DEFAULT_STUCK.repeatMs / 60_000),
+  /** Apps that she never sees, by process name. In front she does not look, and elsewhere on the screen they are black. */
+  ignoredApps: optional(array(string()), ['discord']),
 })
 type Settings = ReturnType<typeof parse<typeof settingsSchema>>
 
@@ -136,15 +140,15 @@ export function createLiveModeService(params: { context: ReturnType<typeof creat
     const front = await readFrontWindow(shell)
     if (!front?.name || front.name.toLowerCase() === ownName)
       return
-    if (isPrivate(front)) {
-      // A private window counts as another app, so she looks again when the owner comes back from it.
+    if (isPrivate(front) || isIgnoredApp(front.name, settings.ignoredApps)) {
+      // A private or skipped window counts as another app, so she looks again when the owner comes back from it.
       senses = { ...senses, app: 'private', title: '', pending: undefined }
       return
     }
 
     const box = screen.screenToDipRect(null, { x: front.x, y: front.y, width: Math.max(1, front.width), height: Math.max(1, front.height) })
     const area = screen.dipToScreenRect(null, screen.getDisplayMatching(box).bounds)
-    const tiny = (await shell.run(captureFramesScript(area, FINGERPRINT, 1, 0))).trim()
+    const tiny = (await shell.run(captureFramesScript(area, FINGERPRINT, 1, 0, settings.ignoredApps))).trim()
     const grey = greyFingerprint(new Uint8Array(Buffer.from(tiny, 'base64')))
     const change = screenChange(lastGrey, grey)
     lastGrey = grey
@@ -157,7 +161,7 @@ export function createLiveModeService(params: { context: ReturnType<typeof creat
     senses = result.state
     if (!result.look)
       return
-    const data = (await shell.run(captureJpegScript(area, LOOK_SIDE, 80))).trim()
+    const data = (await shell.run(captureJpegScript(area, LOOK_SIDE, 80, settings.ignoredApps))).trim()
     if (!data)
       return
     const eyesPrompt = await readFile(EYES_FILE, 'utf8').catch(() => DEFAULT_EYES)
@@ -202,6 +206,15 @@ export function createLiveModeService(params: { context: ReturnType<typeof creat
   }
 
   defineInvokeHandler(params.context, electronLiveModeSetActive, ({ active: on }) => setActive(on))
+  // A message of the owner gets a screenshot as well. It skips the same apps as her looks.
+  defineInvokeHandler(params.context, electronLiveModeScreenshot, async () => {
+    await loaded
+    const front = await readFrontWindow(shell)
+    if (front && (isPrivate(front) || isIgnoredApp(front.name, settings.ignoredApps)))
+      return null
+    const { width, height, ...shot } = await captureWithoutAiri(screen.getDisplayMatching(params.window.getBounds()), settings.ignoredApps)
+    return shot
+  })
 
   defineInvokeHandler(params.context, electronLiveModeSpend, async ({ usd }) => {
     const budget = today()

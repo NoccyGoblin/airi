@@ -41,10 +41,12 @@ export async function lookAtScreen(window: BrowserWindow): Promise<LookAtScreenR
  *
  * Use when:
  * - A position in the image must map back to the screen, for example for a click
+ *
+ * The windows of the apps in `hide` are black, for example the apps that live mode never looks at.
  */
-export async function captureWithoutAiri(display: Display): Promise<LookAtScreenResult & { width: number, height: number }> {
+export async function captureWithoutAiri(display: Display, hide: readonly string[] = []): Promise<LookAtScreenResult & { width: number, height: number }> {
   if (keepWindowsOutOfCaptures)
-    return await captureDisplayOf(display)
+    return await captureDisplayOf(display, hide)
 
   const ownWindows = BrowserWindow.getAllWindows().filter(w => !w.isDestroyed())
   for (const w of ownWindows)
@@ -52,7 +54,7 @@ export async function captureWithoutAiri(display: Display): Promise<LookAtScreen
 
   try {
     await sleep(HIDE_DELAY_MS)
-    return await captureDisplayOf(display)
+    return await captureDisplayOf(display, hide)
   }
   finally {
     for (const w of ownWindows) {
@@ -90,9 +92,9 @@ export async function captureDisplay(window: BrowserWindow): Promise<LookAtScree
 /** Captures run in their own PowerShell, so they never block the main process. See ./screen-capture.ts. */
 const captureShell = new PowerShellHost()
 
-async function captureDisplayOf(display: Display): Promise<LookAtScreenResult & { width: number, height: number }> {
+async function captureDisplayOf(display: Display, hide: readonly string[] = []): Promise<LookAtScreenResult & { width: number, height: number }> {
   const area = screen.dipToScreenRect(null, display.bounds)
-  const data = (await captureShell.run(captureJpegScript(area, MAX_SIDE, 85))).trim()
+  const data = (await captureShell.run(captureJpegScript(area, MAX_SIDE, 85, hide))).trim()
   if (!data)
     throw new Error('Could not capture the screen.')
   return { mimeType: 'image/jpeg', data, ...jpegSize(area, MAX_SIDE) }

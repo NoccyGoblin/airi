@@ -20,7 +20,7 @@ import { format, formatDistanceStrict } from 'date-fns'
 import { nanoid } from 'nanoid'
 import { watch } from 'vue'
 
-import { electronLiveModeLook, electronLiveModeSetActive, electronLiveModeSpend, electronLookAtScreen } from '../../shared/eventa'
+import { electronLiveModeLook, electronLiveModeScreenshot, electronLiveModeSetActive, electronLiveModeSpend } from '../../shared/eventa'
 import { useLiveModeStore } from '../stores/live-mode'
 import { commentGapMs, costUsd, eyesQuestion, fillEyesPrompt, parseEyes } from './live-mode-eyes'
 
@@ -206,9 +206,9 @@ export function setupLiveModeBridge(context: RendererContext) {
   // She watches whenever she runs. A pause from the chat window lasts until the next start.
   live.resumeAfterRestart(performance.timeOrigin)
 
-  // A message from the owner gets a fresh screenshot in the request only, so it never shows in the chat. All requests
-  // of one turn share it, so the prompt cache holds. Only her own chat gets it, never a scene such as Discord.
-  const lookAtScreen = defineInvoke(context, electronLookAtScreen)
+  // An owner message gets a fresh screenshot in the request only, never in the chat. All requests of one turn share it,
+  // so the prompt cache holds. Scenes such as Discord never get it, and an app that live mode skips gives none.
+  const lookAtScreen = defineInvoke(context, electronLiveModeScreenshot)
   const shots = new Map<string, Promise<{ mimeType: string, data: string } | undefined>>()
   useChatStore().setRequestAugmenter(async (sessionId, conversation) => {
     if (!live.enabled || sessionId !== useChatSessionStore().activeSessionId)
@@ -218,7 +218,7 @@ export function setupLiveModeBridge(context: RendererContext) {
       return conversation
     let shot = shots.get(lastUser.id)
     if (!shot) {
-      shot = lookAtScreen().catch((error) => {
+      shot = lookAtScreen().then(image => image ?? undefined, (error) => {
         console.warn('[live-mode] screenshot failed', errorMessageFrom(error))
         return undefined
       })

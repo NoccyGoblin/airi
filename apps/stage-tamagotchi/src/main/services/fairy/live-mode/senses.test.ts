@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { freshSenses, GLANCE_MS, greyFingerprint, isPrivate, MIN_LOOK_GAP_MS, nextLook, screenChange, SETTLE_MS } from './senses'
+import { freshSenses, GLANCE_MS, greyFingerprint, isIgnoredApp, isPrivate, MIN_LOOK_GAP_MS, nextLook, screenChange, SETTLE_MS } from './senses'
 
 const video = { app: 'firefox', title: 'Cute cats - YouTube' }
 
@@ -126,5 +126,12 @@ describe('screen helpers', () => {
     expect(isPrivate({ name: 'KeePassXC', title: 'Passwords' })).toBe(true)
     expect(isPrivate({ name: 'firefox', title: 'Mozilla Firefox Private Browsing' })).toBe(true)
     expect(isPrivate({ name: 'firefox', title: 'Cute cats - YouTube' })).toBe(false)
+  })
+
+  it('skips the apps that the owner told live mode to ignore', () => {
+    expect(isIgnoredApp('Discord', ['discord'])).toBe(true)
+    expect(isIgnoredApp('Discord', [' Discord.exe '])).toBe(true)
+    expect(isIgnoredApp('firefox', ['discord'])).toBe(false)
+    expect(isIgnoredApp('Discord', [])).toBe(false)
   })
 })
