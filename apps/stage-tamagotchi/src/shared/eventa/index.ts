@@ -426,6 +426,8 @@ export const electronCharacterSize = defineInvokeEventa<{ width: number, height:
 export const electronGameBuddy = defineInvokeEventa<{ enabled: boolean, comments: boolean, inMatch: boolean }, { enabled?: boolean, comments?: boolean } | undefined>('eventa:invoke:electron:fairy:game-buddy')
 /** FAIRY: a big moment in the owner's match. The main window lets her comment on it. */
 export const electronGameBuddyNotice = defineEventa<{ text: string }>('eventa:event:electron:fairy:game-buddy:notice')
+/** FAIRY: her mood for late at night, which goes along with her messages. An empty text ends it. */
+export const electronNightMood = defineEventa<{ text: string }>('eventa:event:electron:fairy:night-mood')
 /** FAIRY: a full-screen app, such as a game, came to the front or left it. The main window then draws fewer frames. */
 export const electronGameFocus = defineEventa<{ active: boolean }>('eventa:event:electron:fairy:game-focus')
 /** FAIRY: turns smart spot on or off, or forgets the spots the owner picked. `apps` names the apps with a picked spot. */

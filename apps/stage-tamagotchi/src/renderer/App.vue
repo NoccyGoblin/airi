@@ -78,6 +78,7 @@ import { initializeIOTraceHubBridge } from './bridges/io-trace-hub'
 import { setupLiveModeBridge } from './bridges/live-mode'
 import { setupMidJobBridge } from './bridges/mid-job'
 import { setupMiniGamesBridge } from './bridges/mini-games'
+import { setupNightMoodBridge } from './bridges/night-mood'
 import { setupPhoneChatBridge } from './bridges/phone-chat'
 import { setupRoutinesBridge } from './bridges/routines'
 import { initializeStageThreeRuntimeTraceBridge } from './bridges/stage-three-runtime-trace'
@@ -347,6 +348,8 @@ function createFullStageRuntime() {
   setupActiveCharacterBridge(context.value)
   // FAIRY: she comments on big moments in the owner's League match.
   setupGameBuddyBridge(context.value)
+  // FAIRY: late at night her answers get sleepy.
+  setupNightMoodBridge(context.value)
   // FAIRY: she draws fewer frames while a full-screen game is in front.
   setupGameModeBridge(context.value)
 

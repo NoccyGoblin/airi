@@ -38,6 +38,10 @@ const reactionsSchema = object({
   gameEnemyObjective: lines,
   gameWin: lines,
   gameLose: lines,
+  breakNote: lines,
+  doze: lines,
+  dozeWake: lines,
+  sleepyMood: lines,
 })
 export type Reactions = Record<keyof typeof reactionsSchema.entries, string[]>
 export type ReactionKind = keyof Reactions
@@ -65,6 +69,12 @@ const FIRST_REACTIONS: Reactions = {
   gameEnemyObjective: ['Hey, that was ours!'],
   gameWin: ['GG! You did it! 🎉'],
   gameLose: ['GG… next one is ours.'],
+  // {hours} becomes how long the owner has been coding.
+  breakNote: ['You\'ve been coding for {hours} hours! Stretch, drink some water, and rest your eyes for a bit 💧', '{hours} hours of coding! Time for a little break ✨'],
+  doze: ['*yawn*… 💤', 'Mmh… just resting my eyes…'],
+  dozeWake: ['Huh?! I\'m awake! I\'m awake!', '*yawn* It\'s getting late, you know…'],
+  // Not a bubble line: it goes along with her messages late at night, so her answers get sleepy.
+  sleepyMood: ['It is late at night, and {name} is getting sleepy. She yawns now and then, her answers get a bit drowsy, and she can gently suggest that the owner goes to bed soon.'],
 }
 
 /** The character on the stage now, as the main window last said. */
@@ -72,6 +82,11 @@ let activeCharacter = ''
 
 export function setActiveCharacter(name: string) {
   activeCharacter = name.trim()
+}
+
+/** The name of the character on the stage now, or an empty text before the main window said it. */
+export function activeCharacterName() {
+  return activeCharacter
 }
 
 /**

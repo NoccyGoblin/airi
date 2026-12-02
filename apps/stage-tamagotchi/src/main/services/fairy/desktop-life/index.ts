@@ -16,6 +16,7 @@ import { isGameMode } from '../mouse-through'
 import { PowerShellHost } from '../pc-actions/powershell-host'
 import { setWanderPaused } from '../wander'
 import { flightDuration, flightPoint } from '../wander/path'
+import { isLateNow } from '../wellbeing'
 import { mediaLevel, METER_SCRIPT, parsePeaks } from './audio-meter'
 import { flingStep, MIN_THROW_SPEED, releaseSpeed, speedOf, STOP_SPEED } from './fling'
 import { loadReactions, pickLine, setActiveCharacter } from './reactions'
@@ -42,6 +43,9 @@ const AWAKE_IDLE_SECONDS = 3
 const IDLE_CHECK_MS = 5_000
 /** The sleep line stays in the bubble. The bubble hides a stale line, so it comes again this often. */
 const SLEEP_LINE_EVERY_MS = 20_000
+/** Late at night she dozes off for a moment, at a random time in this range after the last time. */
+const DOZE_EVERY_MS = [20 * 60_000, 40 * 60_000] as const
+const DOZE_MS = 6_000
 /** At most one bounce line in this time, so a corner does not spam the bubble. */
 const BOUNCE_LINE_GAP_MS = 1_500
 const METER_EVERY_MS = 400
@@ -62,6 +66,9 @@ export function createDesktopLifeService(params: { context: ReturnType<typeof cr
   let flightTimer: ReturnType<typeof setInterval> | undefined
   let lastBounceLine = 0
   let sleeping = false
+  let dozing = false
+  const nextDozeIn = () => DOZE_EVERY_MS[0] + Math.random() * (DOZE_EVERY_MS[1] - DOZE_EVERY_MS[0])
+  let nextDozeAt = Date.now() + nextDozeIn()
   let sleepLineTimer: ReturnType<typeof setInterval> | undefined
   let glideTimer: ReturnType<typeof setInterval> | undefined
   /** The meter has its own PowerShell, so a long PC action never makes her miss the beat. */
@@ -188,6 +195,25 @@ export function createDesktopLifeService(params: { context: ReturnType<typeof cr
     log.log('the owner is back, so she wakes up')
   }
 
+  /** Late at night she nods off for a few seconds and wakes up with a start. */
+  function doze() {
+    dozing = true
+    setWanderPaused('dozing', true)
+    sendState('sleeping')
+    say('doze', DOZE_MS)
+    log.log('it is late, so she dozes off for a moment')
+    setTimeout(() => {
+      dozing = false
+      nextDozeAt = Date.now() + nextDozeIn()
+      setWanderPaused('dozing', false)
+      // A real nap that started meanwhile keeps her asleep.
+      if (sleeping || window.isDestroyed())
+        return
+      sendState('awake')
+      say('dozeWake', 3500)
+    }, DOZE_MS)
+  }
+
   function startDance() {
     const { x, y } = window.getBounds()
     setWanderPaused('dancing', true)
@@ -266,6 +292,8 @@ export function createDesktopLifeService(params: { context: ReturnType<typeof cr
       fallAsleep()
     else if (sleeping && idle <= AWAKE_IDLE_SECONDS)
       wakeUp()
+    else if (!sleeping && !dozing && !dance && !isGameMode() && Date.now() >= nextDozeAt && isLateNow())
+      doze()
   }, IDLE_CHECK_MS)
 
   return () => {
@@ -279,6 +307,7 @@ export function createDesktopLifeService(params: { context: ReturnType<typeof cr
     setWanderPaused('thrown', false)
     setWanderPaused('sleeping', false)
     setWanderPaused('dancing', false)
+    setWanderPaused('dozing', false)
     if (!window.isDestroyed()) {
       window.off('move', onMove)
       window.off('moved', onMoved)
