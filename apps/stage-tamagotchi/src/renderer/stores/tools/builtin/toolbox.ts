@@ -28,7 +28,7 @@ export const TOOLBOX_TOOL_NAME = 'open_toolbox'
 
 export const TOOL_GROUPS = {
   pc: {
-    about: 'open and close apps and websites, play YouTube, media keys, type, press keys, Discord messages, wander mode',
+    about: 'open and close apps and websites, play YouTube, media keys, type, press keys, send a Discord direct message for the owner, wander mode',
     tools: [OPEN_APP_TOOL_NAME, CLOSE_APP_TOOL_NAME, OPEN_WEBSITE_TOOL_NAME, PLAY_YOUTUBE_TOOL_NAME, MEDIA_CONTROL_TOOL_NAME, TYPE_TEXT_TOOL_NAME, PRESS_KEYS_TOOL_NAME, DISCORD_MESSAGE_TOOL_NAME, WANDER_MODE_TOOL_NAME],
   },
   screen: {
@@ -83,6 +83,22 @@ export function closeToolbox() {
 }
 
 /**
+ * Opens the group of a tool that she called while the group was closed, and returns the note that she gets in place of
+ * a result. She can know a tool from earlier messages and call it without the toolbox. Returns nothing for a tool
+ * outside the groups.
+ *
+ * @example
+ * openGroupFor('web_search') // => 'web_search did not run because its group "web" was closed. ...'
+ */
+export function openGroupFor(toolName: string): string | undefined {
+  const group = GROUP_OF.get(toolName)
+  if (!group)
+    return undefined
+  opened.add(group)
+  return `${toolName} did not run because its group "${group}" was closed. The group is open now, so call ${toolName} again.`
+}
+
+/**
  * Keeps the toolbox, the tools of the opened groups, and every tool outside the groups, such as plugin tools.
  *
  * @example
@@ -103,6 +119,7 @@ const tools: Promise<Tool>[] = [
     description: [
       'Open groups of your tools before you use them. Their tools are ready in your next step of this same message, so open a group and then call its tools.',
       'Open every group the task needs at once. The groups close when the message ends, so open a group again in each message, also for a tool you used before.',
+      'You cannot see the tools of a closed group. So never tell the owner that you cannot do something, or that you have no tool for it, before you checked these groups.',
       `Groups: ${GROUP_NAMES.map(group => `${group} (${TOOL_GROUPS[group].about})`).join('; ')}.`,
     ].join(' '),
     execute: async (input: { groups: ToolGroup[] }) => {

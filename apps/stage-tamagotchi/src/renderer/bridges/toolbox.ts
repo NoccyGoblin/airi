@@ -9,7 +9,7 @@ import { watch } from 'vue'
 
 import { electronActivityStatus } from '../../shared/eventa'
 import { activityLine } from '../stores/tools/builtin/activity-status'
-import { closeToolbox, toolsForStep } from '../stores/tools/builtin/toolbox'
+import { closeToolbox, openGroupFor, toolsForStep } from '../stores/tools/builtin/toolbox'
 
 /**
  * FAIRY: sends only the opened tool groups to the model, shows each tool call in the bubble next to the character,
@@ -34,7 +34,21 @@ export function setupToolboxBridge(context: ReturnType<typeof createContext>['co
   chat.setStepToolFilter((_sessionId, tools) => toolsForStep(tools).map(withActivity))
   // AIRI adds its own tools after the step filter, so the toolbox also narrows the final list of each step.
   const llm = useLLM()
-  llm.setResolvedToolFilter(tools => toolsForStep(tools))
+  let offered = new Set<string>()
+  llm.setResolvedToolFilter((tools) => {
+    const kept = toolsForStep(tools)
+    offered = new Set(kept.map(candidate => candidate.function.name))
+    return kept
+  })
+  // She can call a tool that she knows from earlier messages without opening its group. That call opens the group and
+  // tells her to call again, so the next step of the same message has the tool.
+  llm.setPreToolCall((call) => {
+    if (offered.has(call.toolName))
+      return
+    const note = openGroupFor(call.toolName)
+    if (note)
+      return { args: call.args, result: note, toolCallId: call.toolCallId, toolName: call.toolName }
+  })
   const stop = watch(() => chat.sending, (sending) => {
     if (sending)
       return
@@ -45,6 +59,7 @@ export function setupToolboxBridge(context: ReturnType<typeof createContext>['co
     stop()
     chat.setStepToolFilter(undefined)
     llm.setResolvedToolFilter(undefined)
+    llm.setPreToolCall(undefined)
     status(null)
   }
 }
