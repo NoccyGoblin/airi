@@ -64,6 +64,55 @@ describe('nextLook', () => {
   })
 })
 
+describe('nextLook when the owner is stuck', () => {
+  const sheet = { app: 'EXCEL', title: 'Book1 - Excel' }
+  const stuck = { afterMs: 6 * 60_000, stillMs: 4 * 60_000, repeatMs: 10 * 60_000 }
+
+  /** Runs beats two seconds apart for some minutes and returns the minutes of the stuck looks. */
+  function stuckLooks(steps: Array<{ minutes: number, change: number, away?: boolean }>) {
+    let state = freshSenses()
+    let at = 100_000
+    const looks: number[] = []
+    for (const step of steps) {
+      const end = at + step.minutes * 60_000
+      if (step.away) {
+        at = end
+        continue
+      }
+      for (; at < end; at += 2_000) {
+        const result = nextLook(state, at, sheet, step.change, stuck)
+        state = result.state
+        if (result.look?.includes('hardly changed'))
+          looks.push(Math.round((at - 100_000) / 60_000))
+      }
+    }
+    return looks
+  }
+
+  it('looks after a long time on one window with a still screen, then waits', () => {
+    expect(stuckLooks([{ minutes: 20, change: 0 }])).toEqual([6, 16])
+  })
+
+  it('does not look while the screen moves', () => {
+    expect(stuckLooks([{ minutes: 20, change: 5 }])).toEqual([])
+  })
+
+  it('starts again after the owner was away', () => {
+    expect(stuckLooks([{ minutes: 5, change: 0 }, { minutes: 30, change: 0, away: true }, { minutes: 5, change: 0 }])).toEqual([])
+  })
+
+  it('tells how long the owner has been there', () => {
+    let state = freshSenses()
+    let look: string | undefined
+    for (let at = 100_000; !look; at += 2_000) {
+      const result = nextLook(state, at, sheet, 0, stuck)
+      state = result.state
+      look = result.look?.includes('hardly changed') ? result.look : undefined
+    }
+    expect(look).toBe('The owner has been on EXCEL for 6 minutes, and the screen has hardly changed for 6 minutes. They can be stuck, or deep in focus.')
+  })
+})
+
 describe('screen helpers', () => {
   it('measures a change of the grey copy', () => {
     const black = greyFingerprint(new Uint8Array([0, 0, 0, 255, 0, 0, 0, 255]))

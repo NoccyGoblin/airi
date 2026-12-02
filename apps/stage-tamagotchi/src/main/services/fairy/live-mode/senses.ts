@@ -14,6 +14,22 @@ export const GLANCE_MS = 60_000
 const BIG_CHANGE = 30
 /** The summed change since the last look that makes a glance worth it. */
 const GLANCE_CHANGE = 40
+/** A beat with at least this change moves the screen. Typing hardly changes the tiny grey copy, scrolling does. */
+const MOVE_CHANGE = 4
+/** A longer gap between beats means she did not watch: the owner was away, in a game, or in a private window. */
+const BEAT_GAP_MS = 15_000
+
+/**
+ * When the owner stays on one window with a still screen, she looks to see whether they are stuck. `afterMs` is the
+ * time on the window, `stillMs` the time without a move, and `repeatMs` the least time between two such looks.
+ */
+export interface StuckSettings {
+  afterMs: number
+  stillMs: number
+  repeatMs: number
+}
+
+export const DEFAULT_STUCK: StuckSettings = { afterMs: 20 * 60_000, stillMs: 10 * 60_000, repeatMs: 30 * 60_000 }
 
 /** Apps whose screens she never looks at: password managers. */
 const PRIVATE_APPS = new Set(['keepass', 'keepassxc', 'bitwarden', '1password', 'lastpass', 'dashlane', 'enpass', 'nordpass'])
@@ -52,10 +68,20 @@ export interface SenseState {
   changeSinceLook: number
   /** A change that waits to settle before she looks. */
   pending?: { reason: string, at: number }
+  /** Since when the owner is on this window. */
+  windowSince: number
+  /** Since when the screen did not move. */
+  stillSince: number
+  lastBeatAt: number
+  lastStuckLookAt: number
 }
 
 export function freshSenses(): SenseState {
-  return { app: '', title: '', song: '', lastLookAt: 0, changeSinceLook: 0 }
+  return { app: '', title: '', song: '', lastLookAt: 0, changeSinceLook: 0, windowSince: 0, stillSince: 0, lastBeatAt: 0, lastStuckLookAt: Number.NEGATIVE_INFINITY }
+}
+
+function minutes(ms: number) {
+  return Math.round(ms / 60_000)
 }
 
 /**
@@ -64,8 +90,14 @@ export function freshSenses(): SenseState {
  * @example
  * nextLook(freshSenses(), 10_000, { app: 'firefox', title: 'News', song: '' }, 0) // a pending look, no look yet
  */
-export function nextLook(state: SenseState, now: number, sight: { app: string, title: string, song?: string }, change: number): { state: SenseState, look?: string } {
-  const next: SenseState = { ...state, changeSinceLook: state.changeSinceLook + change }
+export function nextLook(state: SenseState, now: number, sight: { app: string, title: string, song?: string }, change: number, stuck: StuckSettings = DEFAULT_STUCK): { state: SenseState, look?: string } {
+  const next: SenseState = { ...state, changeSinceLook: state.changeSinceLook + change, lastBeatAt: now }
+  // After a gap she did not see what the owner did, so the times on the window start again.
+  const gap = now - state.lastBeatAt > BEAT_GAP_MS
+  if (gap || sight.app !== state.app || (sight.title !== state.title && sight.title))
+    next.windowSince = now
+  if (gap || change >= MOVE_CHANGE)
+    next.stillSince = now
   if (sight.app !== state.app) {
     next.pending = { reason: `The owner switched to ${sight.app}${sight.title ? ` ("${sight.title}")` : ''}.`, at: now }
   }
@@ -86,10 +118,16 @@ export function nextLook(state: SenseState, now: number, sight: { app: string, t
 
   const canLook = now - state.lastLookAt >= MIN_LOOK_GAP_MS
   let look: string | undefined
-  if (next.pending && canLook && now - next.pending.at >= SETTLE_MS)
+  if (next.pending && canLook && now - next.pending.at >= SETTLE_MS) {
     look = next.pending.reason
-  else if (!next.pending && canLook && now - state.lastLookAt >= GLANCE_MS && next.changeSinceLook >= GLANCE_CHANGE)
+  }
+  else if (!next.pending && canLook && now - state.lastLookAt >= GLANCE_MS && next.changeSinceLook >= GLANCE_CHANGE) {
     look = 'A glance at what is happening now.'
+  }
+  else if (!next.pending && canLook && now - next.windowSince >= stuck.afterMs && now - next.stillSince >= stuck.stillMs && now - state.lastStuckLookAt >= stuck.repeatMs) {
+    look = `The owner has been on ${sight.app} for ${minutes(now - next.windowSince)} minutes, and the screen has hardly changed for ${minutes(now - next.stillSince)} minutes. They can be stuck, or deep in focus.`
+    next.lastStuckLookAt = now
+  }
   if (look) {
     next.pending = undefined
     next.lastLookAt = now

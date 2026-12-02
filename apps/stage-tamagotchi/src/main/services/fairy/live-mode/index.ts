@@ -26,7 +26,7 @@ import { isGameMode } from '../mouse-through'
 import { describeSong, readNowPlaying } from '../now-playing'
 import { PowerShellHost } from '../pc-actions/powershell-host'
 import { captureFramesScript, captureJpegScript } from '../screen-capture'
-import { freshSenses, greyFingerprint, isPrivate, nextLook, screenChange } from './senses'
+import { DEFAULT_STUCK, freshSenses, greyFingerprint, isPrivate, nextLook, screenChange } from './senses'
 
 /**
  * FAIRY: live mode in the main process. While she runs, her senses (./senses.ts) watch the screen every two
@@ -35,6 +35,8 @@ import { freshSenses, greyFingerprint, isPrivate, nextLook, screenChange } from 
  * memory and never go into the chat.
  *
  * - She does not watch during games, while the owner is away, on password managers, or in private browser windows.
+ * - A still screen gets no look, except when the owner stays on one window for long. Then she looks to see whether
+ *   they are stuck.
  * - The camera button in the chat window pauses her until the next start.
  * - Each day has a spending limit, `fairy-data/live-mode.json`. At the limit she stops watching until the next day.
  */
@@ -60,6 +62,11 @@ const settingsSchema = object({
   outputUsdPerMillion: optional(number(), 0.5),
   day: optional(string(), ''),
   spentUsd: optional(number(), 0),
+  /** On one window this long with a still screen, she looks to see whether the owner is stuck. */
+  stuckAfterMinutes: optional(number(), DEFAULT_STUCK.afterMs / 60_000),
+  stuckStillMinutes: optional(number(), DEFAULT_STUCK.stillMs / 60_000),
+  /** The least time between two such looks. */
+  stuckRepeatMinutes: optional(number(), DEFAULT_STUCK.repeatMs / 60_000),
 })
 type Settings = ReturnType<typeof parse<typeof settingsSchema>>
 
@@ -93,6 +100,8 @@ export function createLiveModeService(params: { context: ReturnType<typeof creat
   const loaded = (async () => {
     if (existsSync(SETTINGS_FILE))
       settings = parse(settingsSchema, JSON.parse(await readFile(SETTINGS_FILE, 'utf8')))
+    // The file gets settings that came in a later version, so the owner can find and change them.
+    await save()
     if (!existsSync(EYES_FILE)) {
       await mkdir(FAIRY_DATA_DIR, { recursive: true })
       await writeFile(EYES_FILE, DEFAULT_EYES)
@@ -143,7 +152,8 @@ export function createLiveModeService(params: { context: ReturnType<typeof creat
     const songThisBeat = beats++ % SONG_EVERY === 0 ? describeSong(await readNowPlaying(shell)) : undefined
     if (songThisBeat !== undefined)
       song = songThisBeat
-    const result = nextLook(senses, Date.now(), { app: front.name, title: front.title.slice(0, 200), song: songThisBeat }, change)
+    const stuck = { afterMs: settings.stuckAfterMinutes * 60_000, stillMs: settings.stuckStillMinutes * 60_000, repeatMs: settings.stuckRepeatMinutes * 60_000 }
+    const result = nextLook(senses, Date.now(), { app: front.name, title: front.title.slice(0, 200), song: songThisBeat }, change, stuck)
     senses = result.state
     if (!result.look)
       return
