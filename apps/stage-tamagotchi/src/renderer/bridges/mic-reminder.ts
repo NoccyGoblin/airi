@@ -12,13 +12,14 @@ type RendererContext = ReturnType<typeof createContext>['context']
 const REMIND_AFTER_MS = 10_000
 
 /**
- * FAIRY: when she starts with the microphone switch off, she says so in her bubble. The switch is remembered, so a
- * click on the microphone button once can leave her deaf for days without the owner knowing why.
+ * FAIRY: when she starts without listening, she says so in her bubble. She listens only while the microphone switch is
+ * on and listening is on. Both are remembered, so one click, or a microphone that failed to start once, can leave her
+ * deaf for days without the owner knowing why.
  */
 export function setupMicReminderBridge(context: RendererContext) {
   const remind = defineInvoke(context, electronMicOffReminder)
   const timer = setTimeout(() => {
-    if (!useSettingsAudioDevice().off)
+    if (useSettingsAudioDevice().listening)
       return
     remind().catch(error => console.warn('[mic-reminder] failed', errorMessageFrom(error)))
   }, REMIND_AFTER_MS)

@@ -81,7 +81,7 @@ export function createDesktopLifeService(params: { context: ReturnType<typeof cr
 
   defineInvokeHandler(params.context, electronActiveCharacter, ({ name }) => setActiveCharacter(name))
   defineInvokeHandler(params.context, electronMicOffReminder, () => {
-    log.log('she started with the microphone switch off, so she says that she cannot hear')
+    log.log('she started without listening, so she says that she cannot hear')
     say('micOff', MIC_OFF_LINE_MS)
   })
 
