@@ -11,7 +11,7 @@ import { errorMessageFrom } from '@moeru/std'
 import { powerMonitor } from 'electron'
 import { number, object, optional, parse } from 'valibot'
 
-import { electronNightMood } from '../../../../shared/eventa'
+import { electronHiddenContext } from '../../../../shared/eventa'
 import { activeCharacterName, loadReactions, pickLine } from '../desktop-life/reactions'
 import { readFrontWindow } from '../front-window'
 import { FAIRY_DATA_DIR } from '../memory-files'
@@ -24,7 +24,7 @@ import { DEFAULT_WELLBEING, freshStreak, isCodingApp, isLateHour, nextStreak } f
  * FAIRY: her care for the owner, two wishes of her own:
  *
  * - After a long coding stretch she leaves a sticky note that asks for a break.
- * - Late at night she gets sleepy: her messages get a sleepy mood (renderer/bridges/night-mood.ts), and she dozes off
+ * - Late at night she gets sleepy: her messages get a sleepy mood (renderer/bridges/hidden-context.ts), and she dozes off
  *   now and then (desktop-life).
  *
  * The lines are in her reactions file, and the times in `fairy-data/wellbeing.json`.
@@ -66,7 +66,7 @@ export function createWellbeingService(params: { context: ReturnType<typeof crea
       if (text !== mood)
         log.log(text ? 'it is late, so she gets sleepy' : 'it is not late any more')
       mood = text
-      params.context.emit(electronNightMood, { text })
+      params.context.emit(electronHiddenContext, { contextId: 'fairy:night-mood', text })
     }
   }
 

@@ -72,6 +72,7 @@ export function setupLiveModeBridge(context: RendererContext) {
   /** Her own live mode comments in this app run, newest last. */
   const comments: Array<{ at: number, text: string }> = []
 
+  /** Her notes tell what is on the owner's screen, so a scene such as Discord never gets them. */
   function shareNotes(text: string) {
     useChatContextStore().ingestContextMessage({
       id: nanoid(),
@@ -80,7 +81,7 @@ export function setupLiveModeBridge(context: RendererContext) {
       metadata: { source: { id: CONTEXT_ID } },
       text,
       createdAt: Date.now(),
-    })
+    }, { ownerOnly: true })
   }
 
   async function pay(usage: Parameters<typeof costUsd>[0]) {

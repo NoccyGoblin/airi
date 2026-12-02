@@ -6,34 +6,34 @@ import { useChatContextStore } from '@proj-airi/stage-ui/stores/chat/context-sto
 import { getEventSourceKey } from '@proj-airi/stage-ui/utils/event-source'
 import { nanoid } from 'nanoid'
 
-import { electronNightMood } from '../../shared/eventa'
+import { electronHiddenContext } from '../../shared/eventa'
 
 type RendererContext = ReturnType<typeof createContext>['context']
 
-const CONTEXT_ID = 'fairy:night-mood'
-
 /**
- * FAIRY: late at night, her sleepy mood goes along with her messages as hidden context, so her answers get drowsy.
- * In the morning it goes away. The main process sends the mood from her reactions file (services/fairy/wellbeing).
+ * FAIRY: hidden notes from the main process go along with her messages, for example her sleepy mood late at night
+ * (services/fairy/wellbeing) and her song diary (services/fairy/song-diary). An empty text removes a note.
  */
-export function setupNightMoodBridge(context: RendererContext) {
-  let current = ''
-  return context.on(electronNightMood, (event) => {
-    const text = event.body?.text ?? ''
-    if (text === current)
+export function setupHiddenContextBridge(context: RendererContext) {
+  const current = new Map<string, string>()
+  return context.on(electronHiddenContext, (event) => {
+    if (!event.body)
       return
-    current = text
+    const { contextId, text, ownerOnly } = event.body
+    if ((current.get(contextId) ?? '') === text)
+      return
+    current.set(contextId, text)
     const chatContext = useChatContextStore()
     const message: ContextMessage = {
       id: nanoid(),
-      contextId: CONTEXT_ID,
+      contextId,
       strategy: ContextUpdateStrategy.ReplaceSelf,
-      metadata: { source: { id: CONTEXT_ID } },
+      metadata: { source: { id: contextId } },
       text,
       createdAt: Date.now(),
     }
     if (text)
-      chatContext.ingestContextMessage(message)
+      chatContext.ingestContextMessage(message, { ownerOnly })
     else
       chatContext.removeContextWriter(getEventSourceKey(message))
   })
