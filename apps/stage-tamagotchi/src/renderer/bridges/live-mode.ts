@@ -20,7 +20,7 @@ import { format, formatDistanceStrict } from 'date-fns'
 import { nanoid } from 'nanoid'
 import { watch } from 'vue'
 
-import { electronLiveModeLook, electronLiveModeSetActive, electronLiveModeSpend } from '../../shared/eventa'
+import { electronLiveModeLook, electronLiveModeSetActive, electronLiveModeSpend, electronLookAtScreen } from '../../shared/eventa'
 import { useLiveModeStore } from '../stores/live-mode'
 import { commentGapMs, costUsd, eyesQuestion, fillEyesPrompt, parseEyes } from './live-mode-eyes'
 
@@ -177,8 +177,10 @@ export function setupLiveModeBridge(context: RendererContext) {
     const chat = useChatStore()
     const sessions = useChatSessionStore()
     const sessionId = sessions.activeSessionId
-    if (!sessionId || chat.sending || chat.activeTurns.some(turn => turn.sessionId === sessionId))
+    if (!sessionId)
       return
+    // While the owner and she talk, she keeps watching, so her notebook stays fresh, but she starts no comment.
+    const busy = chat.sending || chat.activeTurns.some(turn => turn.sessionId === sessionId)
     const messages = sessions.sessionMessages[sessionId] ?? []
     const ownerSaid = messages.filter(message => message.role === 'user' && !message.notice).map(message => message.createdAt ?? 0)
     const lastOwnerAt = ownerSaid.length ? Math.max(...ownerSaid) : 0
@@ -188,8 +190,8 @@ export function setupLiveModeBridge(context: RendererContext) {
     if (!verdict || !live.enabled)
       return
     notes = verdict.notes
-    shareNotes(`Live mode is on: you watch the owner's screen with them. What you have seen so far: ${notes}${look.nowPlaying ? ` Music playing now: ${look.nowPlaying}.` : ''}`)
-    if (!verdict.say)
+    shareNotes(`Live mode is on: you watch the owner's screen with them. Your last look was at ${format(new Date(), 'HH:mm')}. What you have seen so far: ${notes}${look.nowPlaying ? ` Music playing now: ${look.nowPlaying}.` : ''} When the owner writes to you, a fresh screenshot of their screen goes along with their message.`)
+    if (!verdict.say || busy)
       return
 
     const now = Date.now()
@@ -202,6 +204,37 @@ export function setupLiveModeBridge(context: RendererContext) {
 
   // She watches whenever she runs. A pause from the chat window lasts until the next start.
   live.resumeAfterRestart(performance.timeOrigin)
+
+  // A message from the owner gets a fresh screenshot in the request only, so it never shows in the chat. All requests
+  // of one turn share it, so the prompt cache holds. Only her own chat gets it, never a scene such as Discord.
+  const lookAtScreen = defineInvoke(context, electronLookAtScreen)
+  const shots = new Map<string, Promise<{ mimeType: string, data: string } | undefined>>()
+  useChatStore().setRequestAugmenter(async (sessionId, conversation) => {
+    if (!live.enabled || sessionId !== useChatSessionStore().activeSessionId)
+      return conversation
+    const lastUser = conversation.turns.findLast(turn => turn.type === 'user')
+    if (!lastUser || lastUser.type !== 'user' || lastUser.notice)
+      return conversation
+    let shot = shots.get(lastUser.id)
+    if (!shot) {
+      shot = lookAtScreen().catch((error) => {
+        console.warn('[live-mode] screenshot failed', errorMessageFrom(error))
+        return undefined
+      })
+      shots.set(lastUser.id, shot)
+      for (const old of [...shots.keys()].slice(0, -3))
+        shots.delete(old)
+    }
+    const image = await shot
+    if (!image)
+      return conversation
+    return {
+      ...conversation,
+      turns: conversation.turns.map(turn => turn === lastUser
+        ? { ...lastUser, content: [...lastUser.content, { type: 'text', text: '(Live mode: the screen of the owner right now. It is not part of their message.)' }, { type: 'image', url: `data:${image.mimeType};base64,${image.data}` }] }
+        : turn),
+    }
+  })
 
   const stopWatch = watch(() => live.enabled, (on, before) => {
     setActive({ active: on }).catch(error => console.warn('[live-mode] switch failed', errorMessageFrom(error)))
@@ -231,6 +264,7 @@ export function setupLiveModeBridge(context: RendererContext) {
   })
 
   return () => {
+    useChatStore().setRequestAugmenter(undefined)
     stopUsage()
     stopWatch()
     stopLooks()

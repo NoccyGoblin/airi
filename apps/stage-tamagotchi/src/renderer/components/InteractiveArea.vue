@@ -215,8 +215,8 @@ const liveMode = useLiveModeStore()
 const composer = useChatComposer<ChatImageAttachment>({
   activeSessionId,
   send: async (submission) => {
-    // FAIRY: in live mode she already knows the screen from her notebook, which goes along as hidden context. No
-    // screenshot rides along with the owner's message.
+    // FAIRY: in live mode the main window adds a fresh screenshot to the request, never to the chat. See
+    // bridges/live-mode.ts.
     return chatStore.send({
       sessionId: submission.sessionId,
       text: submission.text,
@@ -231,7 +231,6 @@ const composer = useChatComposer<ChatImageAttachment>({
   },
 })
 
-/** The newest live capture, which is at most a second old. Before the first capture, a new screenshot. */
 const {
   attachments,
   clearReplyForMessage,
