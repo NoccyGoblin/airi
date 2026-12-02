@@ -56,6 +56,7 @@ import { registerGamingMode } from '../../../services/fairy/modes'
 import { createPhoneService } from '../../../services/fairy/phone'
 import { createRoutineScheduler } from '../../../services/fairy/routines'
 import { createSmartSpotService } from '../../../services/fairy/smart-spot'
+import { createSongDiaryService } from '../../../services/fairy/song-diary'
 import { createStickyNotesService } from '../../../services/fairy/sticky-notes'
 import { createStopKeyService } from '../../../services/fairy/stop-key'
 import { createWanderService } from '../../../services/fairy/wander'
@@ -138,6 +139,8 @@ export async function setupMainWindowElectronInvokes(params: {
   onWindowClosed(params.window, createBackupService())
   // FAIRY: her own wishes: a break note after long coding, and sleepiness late at night.
   onWindowClosed(params.window, createWellbeingService({ context }))
+  // FAIRY: her song diary of the music that the owner plays.
+  onWindowClosed(params.window, createSongDiaryService({ context }))
   // FAIRY: the images of her sprite avatar.
   onWindowClosed(params.window, createAvatarImagesService({ context, window: params.window }))
   const stopIOTraceRecording = registerIOTraceRecording(context, params.ioTraceRecording)
